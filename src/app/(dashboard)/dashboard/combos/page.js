@@ -1376,6 +1376,7 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
           modelAliases={modelAliases}
           title="Add Model to Combo"
           kindFilter={kindFilter}
+          contextFilter
           addedModelValues={models}
           closeOnSelect={false}
         />

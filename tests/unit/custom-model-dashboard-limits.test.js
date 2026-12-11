@@ -44,7 +44,7 @@ describe("/api/models saved limits", () => {
   it("keeps the resolved defaults for a model saved without limits", async () => {
     mocks.getCustomModels.mockResolvedValue([{ providerAlias: NODE, id: "m", type: "llm" }]);
     const caps = (await list()).find((m) => m.fullModel === `${NODE}/m`).caps;
-    expect(caps.contextWindow).toBe(200000);
+    expect(caps.contextWindow).toBe(128000);
   });
 
   it("reports no limits where only the defaults would answer", async () => {

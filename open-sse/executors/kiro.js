@@ -17,7 +17,7 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import { refreshKiroToken } from "../services/tokenRefresh.js";
 import { SSE_DONE, SSE_HEADERS } from "../utils/sseConstants.js";
-import { getCapabilitiesForModel } from "../providers/capabilities.js";
+import { getCapabilitiesForModel, DEFAULT_CAPABILITIES } from "../providers/capabilities.js";
 import { STREAM_FIRST_CHUNK_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { AWS_EVENTSTREAM } from "../config/awsConstants.js";
 import { crc32, parseEventFrame } from "../utils/awsEventStream.js";
@@ -751,7 +751,7 @@ export class KiroExecutor extends BaseExecutor {
     const responseId = `chatcmpl-${Date.now()}`;
     const created = Math.floor(Date.now() / 1000);
     const capabilityModel = resolveKiroModel(model).upstream;
-    const contextWindow = getCapabilitiesForModel("kiro", capabilityModel).contextWindow || 200000;
+    const contextWindow = getCapabilitiesForModel("kiro", capabilityModel).contextWindow || DEFAULT_CAPABILITIES.contextWindow;
     const eventCounts = {};
     const state = {
       buffer: new Uint8Array(0),

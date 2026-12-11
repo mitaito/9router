@@ -8,7 +8,7 @@
  * front only when none of the original models can handle the request — so this
  * never overrides a combo that already has a member covering the capability.
  */
-import { getCapabilitiesForModel } from "../providers/capabilities.js";
+import { getCapabilitiesForModel, DEFAULT_CAPABILITIES } from "../providers/capabilities.js";
 import { resolveProviderAlias } from "./model.js";
 
 const CAPABILITY_KEYS = ["vision", "pdf", "audioInput", "videoInput"];
@@ -141,7 +141,7 @@ export function stripHistoryForContext(body, contextWindow) {
 
   const contentOf = (m) => m.content ?? m.parts;
   // Cap at 80% of the adapter model's context window — leaves room for the response.
-  const budgetChars = (contextWindow || 200000) * 0.8 * CHARS_PER_TOKEN;
+  const budgetChars = (contextWindow || DEFAULT_CAPABILITIES.contextWindow) * 0.8 * CHARS_PER_TOKEN;
 
   // Prefer keeping the first HEAD_KEEP messages (initial instructions/context) verbatim;
   // only trim further if even that exceeds the adapter model's context window.
