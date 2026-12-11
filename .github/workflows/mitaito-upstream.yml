@@ -1,0 +1,116 @@
+# Opens an issue when upstream has a newer release than the one this branch is based on.
+# Reads tags, not GitHub releases: upstream stopped publishing those at v0.5.35.
+name: Check upstream release
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 08:17 in Vietnam
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mitaito-upstream
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM: decolua/9router
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: mitaito
+          fetch-depth: 0
+
+      - name: Compare with upstream
+        id: compare
+        run: |
+          git fetch -q --tags "https://github.com/$UPSTREAM.git"
+          base="v$(jq -r .version package.json)"
+          latest="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          newest="$(printf '%s\n' "$base" "$latest" | sort -V | tail -1)"
+          {
+            echo "base=$base"
+            echo "latest=$latest"
+            echo "behind=$([ "$newest" != "$base" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Based on $base, upstream is at $latest"
+
+      - name: Try the rebase
+        if: steps.compare.outputs.behind == 'true'
+        id: rebase
+        env:
+          BASE: ${{ steps.compare.outputs.base }}
+          LATEST: ${{ steps.compare.outputs.latest }}
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          if git rebase --onto "$LATEST" "$BASE"; then
+            echo "result=It rebases without conflicts." >> "$GITHUB_OUTPUT"
+          else
+            files="$(git diff --name-only --diff-filter=U | sed 's/^/- /')"
+            {
+              echo "result<<END"
+              echo "The rebase stops on conflicts, first in:"
+              echo
+              echo "$files"
+              echo "END"
+            } >> "$GITHUB_OUTPUT"
+            git rebase --abort
+          fi
+
+      - name: Open, update or close the issue
+        env:
+          BASE: ${{ steps.compare.outputs.base }}
+          LATEST: ${{ steps.compare.outputs.latest }}
+          BEHIND: ${{ steps.compare.outputs.behind }}
+          REBASE: ${{ steps.rebase.outputs.result }}
+        run: |
+          label=upstream-release
+          gh label create "$label" --description "A newer upstream release to sync" --force
+          open="$(gh issue list --label "$label" --state open --json number -q '.[0].number // empty')"
+
+          if [ "$BEHIND" != true ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "The mitaito branch is now based on $BASE."
+            fi
+            exit 0
+          fi
+
+          title="Upstream released $LATEST, mitaito is on $BASE"
+          cat > body.md <<BODY
+          [Changes from $BASE to $LATEST](https://github.com/$UPSTREAM/compare/$BASE...$LATEST) · [Changelog](https://github.com/$UPSTREAM/blob/$LATEST/CHANGELOG.md)
+
+          $REBASE
+
+          To sync:
+
+          \`\`\`bash
+          git fetch upstream --tags
+          git checkout mitaito && git pull
+          git rebase --onto $LATEST $BASE mitaito
+          git push --force-with-lease
+          \`\`\`
+
+          The push builds \`latest-mitaito\`. Back up the 9router database, then restart the pod to run it.
+
+          This issue closes by itself after the sync. Close it by hand to skip $LATEST.
+          BODY
+
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --title "$title" --body-file body.md
+            exit 0
+          fi
+          # Closed by hand means this release is skipped.
+          if gh issue list --label "$label" --state closed --limit 200 --json title -q '.[].title' | grep -qxF "$title"; then
+            echo "$LATEST was skipped"
+            exit 0
+          fi
+          gh issue create --title "$title" --body-file body.md --label "$label" --assignee minhtan143
