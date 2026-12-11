@@ -4,7 +4,7 @@ name: Check upstream release
 
 on:
   schedule:
-    - cron: '17 1 * * *' # 08:17 in Vietnam
+    - cron: '0 20 * * *' # 03:00 in Vietnam
   workflow_dispatch:
 
 permissions:
