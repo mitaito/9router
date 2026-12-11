@@ -5,6 +5,7 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
+import { isModelTest } from "../services/modelTest.js";
 import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
@@ -106,11 +107,13 @@ export async function handleSystemone(request) {
 
   // Credential + fallback loop (mirrors handleEmbeddings)
   const excludeConnectionIds = new Set();
+  const ignoreLocks = await isModelTest(request);
   let lastError = null;
   let lastStatus = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model);
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { ignoreLocks });
+    const lockId = credentials?.connectionId || credentials?.lockId;
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
@@ -138,7 +141,7 @@ export async function handleSystemone(request) {
       credentials: refreshedCredentials,
       log,
       onRequestSuccess: async () => {
-        await clearAccountError(credentials.connectionId, credentials, model);
+        await clearAccountError(lockId, credentials, model);
       }
     });
 
@@ -160,11 +163,11 @@ export async function handleSystemone(request) {
       return result.response;
     }
 
-    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, result.resetsAtMs);
+    const { shouldFallback } = await markAccountUnavailable(lockId, result.status, result.error, provider, model, result.resetsAtMs);
 
     if (shouldFallback) {
       log.warn("AUTH", `Account ${credentials.connectionName} unavailable (${result.status}), trying fallback`);
-      excludeConnectionIds.add(credentials.connectionId);
+      excludeConnectionIds.add(lockId);
       lastError = result.error;
       lastStatus = result.status;
       continue;

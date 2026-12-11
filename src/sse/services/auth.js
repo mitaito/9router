@@ -7,6 +7,7 @@ import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import { recoverClaudeRateLimitLocks, isClaudeUsageAvailable } from "./claudeQuotaRecovery.js";
+import { noAuthLockId, isNoAuthLockId, readNoAuthLocks, updateNoAuthLocks, clearNoAuthLocks } from "./noAuthLocks.js";
 import * as log from "../utils/logger.js";
 
 // Providers whose usage endpoint can prove an upstream rate limit was reset early.
@@ -35,6 +36,7 @@ function githubMonthlyResetMs(status, errorText, provider) {
  * @param {string|null} model - Model name for per-model rate limit filtering
  * @param {object} options - Optional connection selection constraints
  * @param {string} [options.authType] - Require connections of the given authentication type
+ * @param {boolean} [options.ignoreLocks] - Use locked accounts too, and unlock the one that answers
  */
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
@@ -57,6 +59,24 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   return selectProviderCredentials(provider, excludeConnectionIds, model, options);
 }
 
+/** Every way out to a no-account provider is locked for this model: say when the first one opens. */
+function noAuthUnavailable(provider, model, connections) {
+  const lockKey = getModelLockKey(model);
+  const open = connections
+    .filter((conn) => isModelLockActive(conn, model))
+    .map((conn) => ({ conn, until: conn[lockKey] || conn[MODEL_LOCK_ALL] }))
+    .sort((a, b) => new Date(a.until) - new Date(b.until))[0];
+  if (!open) return null;
+  log.warn("AUTH", `${provider} | locked for ${model || "all"} (${formatRetryAfter(open.until)})`);
+  return {
+    allRateLimited: true,
+    retryAfter: open.until,
+    retryAfterHuman: formatRetryAfter(open.until),
+    lastError: open.conn.lastError || null,
+    lastErrorCode: open.conn.errorCode || null,
+  };
+}
+
 async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   // Normalize to Set for consistent handling
   const excludeSet = excludeConnectionIds instanceof Set
@@ -65,6 +85,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
   const requiredAuthType = options?.authType;
+  const ignoreLocks = options?.ignoreLocks === true;
   // Acquire mutex to prevent race conditions
   const currentMutex = selectionMutex;
   let resolveMutex;
@@ -81,17 +102,26 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const settings = await getSettings();
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
-      let pickedId = override.proxyPoolId || null;
+      let poolIds = [override.proxyPoolId || null];
       if (strategy !== "none") {
         const allPools = await getProxyPools({ isActive: true });
-        const poolIds = allPools.filter(p => p.proxyUrl).map(p => p.id);
-        pickedId = pickProxyPoolId(poolIds, strategy, providerId);
+        const active = allPools.filter(p => p.proxyUrl).map(p => p.id);
+        poolIds = active.length > 0 ? active : [null];
       }
+      const locks = new Map();
+      for (const id of poolIds) locks.set(id, await readNoAuthLocks(noAuthLockId(providerId, id)));
+      const usable = poolIds.filter((id) => !excludeSet.has(noAuthLockId(providerId, id))
+        && (ignoreLocks || !isModelLockActive(locks.get(id), model)));
+      if (usable.length === 0) return noAuthUnavailable(provider, model, [...locks.values()]);
+      const pickedId = strategy === "none" ? usable[0] : pickProxyPoolId(usable, strategy, providerId);
       const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" });
       return {
         id: "noauth",
         connectionName: "Public",
         isActive: true,
+        lockId: noAuthLockId(providerId, pickedId),
+        unlockOnSuccess: ignoreLocks,
+        _connection: locks.get(pickedId),
         accessToken: "public",
         providerSpecificData: {
           connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
@@ -125,7 +155,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     // Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
-      if (isModelLockActive(c, model)) return false;
+      if (!ignoreLocks && isModelLockActive(c, model)) return false;
       if (isAzureDeployment) {
         const data = c.providerSpecificData;
         if (data?.deploymentMode === "pool" && !getAzureDeploymentPool(data).includes(model)) return false;
@@ -134,7 +164,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const enabled = c.providerSpecificData?.enabledModels;
       if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel && !enabled.includes(requestedModel)) return false;
       // Antigravity: skip if live quota exhausted for this model
-      if (isAntigravity && model && antigravityQuotaCache) {
+      if (isAntigravity && model && antigravityQuotaCache && !ignoreLocks) {
         const connQuotas = antigravityQuotaCache.get(c.id);
         const quota = getAntigravityModelQuota(connQuotas, model) || connQuotas?.[model];
         if (quota && quota.remainingPercentage <= 0 && quota.resetAt && new Date(quota.resetAt).getTime() > Date.now()) {
@@ -270,6 +300,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       // Eligible accounts left for this request. Executors use it to tell whether an
       // in-stream overload can still fail over to another account.
       availableAccountCount: availableConnections.length,
+      unlockOnSuccess: ignoreLocks,
       // Include current status for optimization check
       testStatus: connection.testStatus,
       lastError: connection.lastError,
@@ -293,8 +324,10 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
  */
 export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null) {
   if (!connectionId || connectionId === "noauth") return { shouldFallback: false, cooldownMs: 0 };
-  const connections = await getProviderConnections({ provider });
-  const conn = connections.find(c => c.id === connectionId);
+  const noAuth = isNoAuthLockId(connectionId);
+  const conn = noAuth
+    ? await readNoAuthLocks(connectionId)
+    : (await getProviderConnections({ provider })).find(c => c.id === connectionId);
   const backoffLevel = conn?.backoffLevel || 0;
 
   // GitHub premium-request exhaustion is account-wide until the next UTC month.
@@ -327,7 +360,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
   const lockUpdate = buildModelLockUpdate(lockModel, cooldownMs);
 
-  await updateProviderConnection(connectionId, {
+  await (noAuth ? updateNoAuthLocks : updateProviderConnection)(connectionId, {
     ...lockUpdate,
     testStatus: "unavailable",
     lastError: reason,
@@ -359,6 +392,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
  */
 export async function clearAccountError(connectionId, currentConnection, model = null) {
   if (!connectionId || connectionId === "noauth") return;
+  if (currentConnection.unlockOnSuccess) return unlockAccount(connectionId);
   const conn = currentConnection._connection || currentConnection;
   const now = Date.now();
   const allLockKeys = Object.keys(conn).filter(k => k.startsWith("modelLock_"));
@@ -403,7 +437,15 @@ export async function clearAccountError(connectionId, currentConnection, model =
     });
   }
 
-  await updateProviderConnection(connectionId, clearObj);
+  await (isNoAuthLockId(connectionId) ? updateNoAuthLocks : updateProviderConnection)(connectionId, clearObj);
+}
+
+/** Drop every lock and ladder of an account, for all its models: a test the user ran passed. */
+async function unlockAccount(connectionId) {
+  if (isNoAuthLockId(connectionId)) return clearNoAuthLocks(connectionId);
+  getAntigravityQuotaCache().delete(connectionId);
+  // Becoming active resets the locks and the backoff in the repo.
+  await updateProviderConnection(connectionId, { testStatus: "active" });
 }
 
 const RATE_LIMIT_STATUS = 429;

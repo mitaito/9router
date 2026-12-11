@@ -2,6 +2,7 @@ import {
   extractApiKey, isValidApiKey,
   getProviderCredentials, markAccountUnavailable, clearAccountError,
 } from "../services/auth.js";
+import { isModelTest } from "../services/modelTest.js";
 import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
@@ -82,14 +83,15 @@ export async function handleStt(request) {
 
   // Credentialed — fallback loop
   const excludeConnectionIds = new Set();
+  const ignoreLocks = await isModelTest(request);
   const isXai = provider === "xai";
   let lastError = null;
   let lastStatus = null;
 
   while (true) {
     let credentials = isXai
-      ? await getProviderCredentials(provider, excludeConnectionIds, model, { authType: "apikey" })
-      : await getProviderCredentials(provider, excludeConnectionIds, model);
+      ? await getProviderCredentials(provider, excludeConnectionIds, model, { authType: "apikey", ...(ignoreLocks ? { ignoreLocks } : {}) })
+      : await getProviderCredentials(provider, excludeConnectionIds, model, { ignoreLocks });
 
     if (!credentials || credentials.allRateLimited) {
       if (credentials?.allRateLimited) {
@@ -119,7 +121,7 @@ export async function handleStt(request) {
         if (credentials.accessToken !== previous) result = await handleSttCore({ ...args, credentials });
       }
       if (result.success) {
-        if (isCodex) await clearAccountError(credentials.connectionId, credentials, model);
+        await clearAccountError(credentials.connectionId, credentials, model);
         return result.response;
       }
     } catch {
