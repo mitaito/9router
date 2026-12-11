@@ -77,3 +77,13 @@ jobs:
           docker push "$IMAGE:$PINNED"
           docker push "$IMAGE:latest-mitaito"
           echo "Pushed \`$IMAGE:$PINNED\` and \`latest-mitaito\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # One version is one image with all its tags. The image is already pushed by now,
+      # so a failed cleanup does not fail the build.
+      - name: Keep the 3 latest images
+        continue-on-error: true
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        with:
+          package-name: ${{ github.event.repository.name }}
+          package-type: container
+          min-versions-to-keep: 3
