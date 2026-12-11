@@ -1,4 +1,5 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
+import { parseResetFromBody } from "./rateLimitReset.js";
 
 /**
  * Build OpenAI-compatible error response body
@@ -149,6 +150,18 @@ export function parseRateLimitResetMs(headers, now = Date.now()) {
   return null;
 }
 
+// x-ratelimit-* describes a window that was actually exceeded only on these.
+const RATE_LIMIT_STATUSES = new Set([413, 429]);
+// Other refusals a provider may put a time on.
+const RETRY_LATER_STATUSES = new Set([402, 403, 503, 529]);
+
+/** When the provider said it will accept requests again (ms epoch), or null. */
+function upstreamResetMs(status, headers, bodyText) {
+  if (RATE_LIMIT_STATUSES.has(status)) return parseRateLimitResetMs(headers) || parseResetFromBody(bodyText);
+  if (!RETRY_LATER_STATUSES.has(status)) return null;
+  return parseRetryAfterHeaderMs(headers?.get?.("retry-after")) || parseResetFromBody(bodyText);
+}
+
 /**
  * Parse upstream provider error response
  * @param {Response} response - Fetch response from provider
@@ -170,7 +183,7 @@ export async function parseUpstreamError(response, executor = null) {
       if (parsed && typeof parsed === "object") {
         const statusCode = parsed.status || response.status;
         const msg = parsed.message || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-        const resetsAtMs = parsed.resetsAtMs ?? ((statusCode === 429 || statusCode === 503) ? parseRateLimitResetMs(response.headers) : null);
+        const resetsAtMs = parsed.resetsAtMs ?? upstreamResetMs(statusCode, response.headers, bodyText);
         return { statusCode, message: msg, ...(resetsAtMs ? { resetsAtMs } : {}) };
       }
     } catch { /* fall through to default parsing */ }
@@ -186,9 +199,7 @@ export async function parseUpstreamError(response, executor = null) {
 
   const messageStr = typeof message === "string" ? message : JSON.stringify(message);
   const finalMessage = messageStr || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-  const resetsAtMs = (response.status === 429 || response.status === 503)
-    ? parseRateLimitResetMs(response.headers)
-    : null;
+  const resetsAtMs = upstreamResetMs(response.status, response.headers, bodyText);
 
   return { statusCode: response.status, message: finalMessage, ...(resetsAtMs ? { resetsAtMs } : {}) };
 }

@@ -1,7 +1,7 @@
 import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
-import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getModelLockKey, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
+import { nextCooldown, withoutBackoff } from "open-sse/services/backoffPolicy.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
@@ -301,27 +301,31 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   const githubResetAtMs = githubMonthlyResetMs(status, errorText, provider);
 
   // Provider-specific precise cooldown (e.g. codex usage_limit_reached resets_at) overrides backoff
-  let shouldFallback, cooldownMs, newBackoffLevel;
+  const lockModel = githubResetAtMs ? null : model;
+  let cooldownMs, newBackoffLevel, backoffState;
   if (githubResetAtMs) {
-    shouldFallback = true;
     cooldownMs = githubResetAtMs - Date.now();
     newBackoffLevel = 0;
-  } else if (resetsAtMs && resetsAtMs > Date.now()) {
-    shouldFallback = true;
-    // Antigravity quota API and Anthropic's unified 5h/7d windows provide an
-    // exact reset. Do not truncate those to the generic 30-minute cap.
-    const providerId = resolveProviderId(provider);
-    cooldownMs = providerId === "antigravity" || providerId === "claude"
-      ? resetsAtMs - Date.now()
-      : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
-    newBackoffLevel = 0;
   } else {
-    ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider)));
+    const providerId = resolveProviderId(provider);
+    const hasReset = resetsAtMs > Date.now();
+    const rule = checkFallbackError(status, errorText, backoffLevel, providerId);
+    if (!rule.shouldFallback && !hasReset) return { shouldFallback: false, cooldownMs: 0 };
+    ({ cooldownMs, level: newBackoffLevel, backoffState } = nextCooldown({
+      connection: conn,
+      lockKey: getModelLockKey(lockModel),
+      status,
+      errorText,
+      rule,
+      resetsAtMs: hasReset ? resetsAtMs : null,
+      // Antigravity quota API and Anthropic's unified 5h/7d windows provide an
+      // exact reset. Do not truncate those to the generic cap.
+      exactReset: providerId === "antigravity" || providerId === "claude",
+    }));
   }
-  if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
-  const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
+  const lockUpdate = buildModelLockUpdate(lockModel, cooldownMs);
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
@@ -329,7 +333,8 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     lastError: reason,
     errorCode: status,
     lastErrorAt: new Date().toISOString(),
-    backoffLevel: newBackoffLevel ?? backoffLevel
+    backoffLevel: newBackoffLevel ?? backoffLevel,
+    ...(backoffState ? { backoffState } : {}),
   });
 
   const lockKey = Object.keys(lockUpdate)[0];
@@ -368,7 +373,8 @@ export async function clearAccountError(connectionId, currentConnection, model =
     return expiry && new Date(expiry).getTime() <= now;   // expired
   });
 
-  if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError) return;
+  const climbing = Object.hasOwn(conn.backoffState || {}, getModelLockKey(model));
+  if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError && !climbing) return;
 
   // Check if any active locks remain after clearing
   const remainingActiveLocks = allLockKeys.filter(k => {
@@ -378,6 +384,13 @@ export async function clearAccountError(connectionId, currentConnection, model =
   });
 
   const clearObj = Object.fromEntries(keysToClear.map(k => [k, null]));
+  // Only the model that answered starts over. Another model's expired lock keeps its ladder,
+  // or an exhausted quota would be retried from the bottom while other models succeed.
+  if (conn.backoffState) {
+    clearObj.backoffState = model
+      ? withoutBackoff(conn.backoffState, [getModelLockKey(model), MODEL_LOCK_ALL])
+      : {};
+  }
 
   // Only reset error state if no active locks remain
   if (remainingActiveLocks.length === 0) {

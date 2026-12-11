@@ -56,9 +56,10 @@ describe("CodeBuddy Intl block backoff (#5024)", () => {
   it("persists the account cooldown and incremented backoff level through the cbai alias", async () => {
     const result = await markAccountUnavailable("cb-account", 400, "request illegal", "cbai", "test-model");
     expect(result.shouldFallback).toBe(true);
+    expect(result.cooldownMs).toBeGreaterThanOrEqual(BACKOFF_CONFIG.base);
     expect(db.updateProviderConnection).toHaveBeenCalledWith("cb-account", expect.objectContaining({
-      "modelLock_test-model": new Date(Date.now() + BACKOFF_CONFIG.base * 4).toISOString(),
-      backoffLevel: 3,
+      "modelLock_test-model": new Date(Date.now() + result.cooldownMs).toISOString(),
+      backoffLevel: 1,
       errorCode: 400,
       testStatus: "unavailable",
     }));

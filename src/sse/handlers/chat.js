@@ -351,8 +351,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
           ...newCreds,
+          // No testStatus: "active" here: it would drop every model lock, and a new token
+          // says nothing about quota. A request that succeeds clears its own lock.
           existingProviderSpecificData: credentials.providerSpecificData,
-          testStatus: "active"
         });
       },
       onRequestSuccess: async () => {
@@ -374,7 +375,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     // Antigravity 409/429: refresh live quota to get exact resetAt before locking
     let quotaResetMs = null;
-    let resetsAtMs = result.resetsAtMs || claudeError?.resetsAtMs;
+    let resetsAtMs = claudeError?.resetsAtMs || result.resetsAtMs;
     if (provider === "antigravity" && (result.status === 409 || result.status === 429)) {
       quotaResetMs = await handleAntigravityQuotaError(
         credentials.connectionId, result.status, model,

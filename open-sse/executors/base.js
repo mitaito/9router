@@ -1,9 +1,12 @@
 import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import { parseRetryAfterHeaderMs } from "../utils/error.js";
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
+
+const MAX_IN_PLACE_WAIT_MS = 10_000;
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -118,6 +121,13 @@ export class BaseExecutor {
         const dynamic = await this.computeRetryDelay(response, retryAttemptsByUrl[urlIndex] + 1, delayMs);
         if (dynamic === false) return false; // hook vetoes retry (e.g. Retry-After too long)
         if (dynamic != null) waitMs = dynamic;
+      }
+      // Without a hook of its own, a provider that names a time gets no earlier request. A long
+      // wait is left to the account lock instead of holding the client.
+      if (response && !this.computeRetryDelay) {
+        const resetMs = (parseRetryAfterHeaderMs(response.headers?.get?.("retry-after")) || 0) - Date.now();
+        if (resetMs > MAX_IN_PLACE_WAIT_MS) return false;
+        waitMs = Math.max(waitMs, resetMs);
       }
       retryAttemptsByUrl[urlIndex]++;
       log?.debug?.("RETRY", `${reason} retry ${retryAttemptsByUrl[urlIndex]}/${attempts} after ${waitMs / 1000}s`);

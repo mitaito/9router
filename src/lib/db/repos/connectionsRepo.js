@@ -23,6 +23,7 @@ function resetHealthStateOnActivation(existing, patch) {
     errorCode: null,
     rateLimitedUntil: null,
     backoffLevel: 0,
+    backoffState: Object.hasOwn(patch, "backoffState") ? patch.backoffState : null,
   };
 
   for (const key of Object.keys(existing || {})) {
