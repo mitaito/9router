@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { setProviderOverrides } from "@/lib/providerOverrides";
 import { deleteProviderConnectionsByProvider, deleteProviderNode, getProviderConnections, getProviderNodeById, updateProviderConnection, updateProviderNode } from "@/models";
 
 // PUT /api/provider-nodes/[id] - Update provider node
@@ -92,6 +93,7 @@ export async function DELETE(request, { params }) {
 
     await deleteProviderConnectionsByProvider(id);
     await deleteProviderNode(id);
+    await setProviderOverrides(id, null);
 
     return NextResponse.json({ success: true });
   } catch (error) {

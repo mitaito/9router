@@ -9,11 +9,18 @@ import { useNotificationStore } from "@/store/notificationStore";
 const BLOCKED_HEADERS = ["host", "content-length", "content-type", "connection", "transfer-encoding", "authorization", "cookie"];
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
 
+// A provider with no headers still shows one blank row to fill in
+const toRows = (headers) => {
+  const rows = Object.entries(headers).map(([name, value]) => ({ name, value }));
+  return rows.length ? rows : [{ name: "", value: "" }];
+};
+
 export default function CustomConfigCard({ providerId }) {
   const notify = useNotificationStore();
   const [expanded, setExpanded] = useState(false);
-  const [rows, setRows] = useState([{ name: "", value: "" }]);
+  const [rows, setRows] = useState(() => toRows({}));
   const [builtin, setBuiltin] = useState({});
+  const [loaded, setLoaded] = useState(false);
   const [hasOverride, setHasOverride] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -22,14 +29,13 @@ export default function CustomConfigCard({ providerId }) {
     fetch(`/api/providers/${providerId}/overrides`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (cancelled || !data) return;
+        if (cancelled || !data || data.supported === false) return;
         // Effective set = registry built-ins with user overrides layered on top
         const builtinHeaders = data.builtinHeaders || {};
-        const effective = { ...builtinHeaders, ...(data.headers || {}) };
-        const headerRows = Object.entries(effective).map(([name, value]) => ({ name, value }));
         setBuiltin(builtinHeaders);
-        setRows(headerRows.length ? headerRows : [{ name: "", value: "" }]);
+        setRows(toRows({ ...builtinHeaders, ...(data.headers || {}) }));
         setHasOverride(Object.keys(data.headers || {}).length > 0);
+        setLoaded(true);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -80,11 +86,10 @@ export default function CustomConfigCard({ providerId }) {
   }, [rows, builtin, providerId, notify]);
 
   const resetToBuiltin = () => {
-    setRows(Object.entries(builtin).map(([name, value]) => ({ name, value })));
+    setRows(toRows(builtin));
   };
 
-  // Only render when there is something to customize: registry headers or existing overrides
-  if (Object.keys(builtin).length === 0 && !hasOverride) return null;
+  if (!loaded) return null;
 
   return (
     <Card padding="xs">
@@ -132,7 +137,7 @@ export default function CustomConfigCard({ providerId }) {
                   <button
                     type="button"
                     title="Remove header"
-                    onClick={() => setRows((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : [{ name: "", value: "" }]))}
+                    onClick={() => setRows((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : toRows({})))}
                     className="shrink-0 text-text-muted hover:text-red-500"
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>

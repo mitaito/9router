@@ -1,4 +1,5 @@
 import { BaseExecutor } from "./base.js";
+import { applyHeaderOverrides } from "../utils/headerOverrides.js";
 import { PROVIDERS } from "../config/providers.js";
 import { AWS_EVENTSTREAM, AWS_SIGV4, BEDROCK } from "../config/awsConstants.js";
 import {
@@ -99,6 +100,7 @@ export class BedrockExecutor extends BaseExecutor {
     signal,
     log,
     proxyOptions = null,
+    providerOverrides = null,
   }) {
     const resolved = await resolveAwsCredentials(credentials, { log });
 
@@ -116,7 +118,7 @@ export class BedrockExecutor extends BaseExecutor {
     const headers = signAwsRequest({
       method: "POST",
       url,
-      headers: this.buildHeaders(credentials, stream),
+      headers: applyHeaderOverrides(this.buildHeaders(credentials, stream), providerOverrides),
       body: payload,
       region: resolved.region,
       service: BEDROCK.service,
