@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getProviderOverrides } from "@/lib/providerOverrides";
+import { applyHeaderOverrides } from "open-sse/utils/headerOverrides.js";
 import { ACCEPT_ENCODING } from "open-sse/utils/zstdCompat.js";
 import { getProviderNodeById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider, AI_PROVIDERS } from "@/shared/constants/providers";
@@ -118,7 +120,7 @@ export async function POST(request) {
         }
         const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
         const res = await fetch(modelsUrl, {
-          headers: { "Authorization": `Bearer ${apiKey}` },
+          headers: applyHeaderOverrides({ "Authorization": `Bearer ${apiKey}` }, await getProviderOverrides(provider)),
         });
         isValid = res.ok;
         return NextResponse.json({
@@ -174,12 +176,12 @@ export async function POST(request) {
 
         const res = await fetch(messagesUrl, {
           method: "POST",
-          headers: {
+          headers: applyHeaderOverrides({
             "x-api-key": apiKey,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
             "Authorization": `Bearer ${apiKey}`,
-          },
+          }, await getProviderOverrides(provider)),
           body: JSON.stringify({
             model,
             max_tokens: 1,

@@ -1,4 +1,5 @@
 import { BaseExecutor } from "./base.js";
+import { applyHeaderOverrides } from "../utils/headerOverrides.js";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import {
@@ -633,7 +634,7 @@ export class CursorExecutor extends BaseExecutor {
     };
   }
 
-  async executeAgent({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+  async executeAgent({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null }) {
     const agentEndpoint = PROVIDER_OAUTH.cursor?.agentEndpoint;
     if (!agentEndpoint) throw new Error("Cursor AgentService endpoint is not configured");
 
@@ -647,7 +648,7 @@ export class CursorExecutor extends BaseExecutor {
     }
 
     const url = `${agentEndpoint}${AGENT_RUN_PATH}`;
-    const headers = this.buildHeaders(credentials);
+    const headers = applyHeaderOverrides(this.buildHeaders(credentials), providerOverrides);
     const requestController = new AbortController();
     if (signal?.addEventListener) {
       signal.addEventListener("abort", () => requestController.abort(signal.reason), { once: true });
@@ -1009,10 +1010,10 @@ export class CursorExecutor extends BaseExecutor {
     };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null }) {
     if (isAgentCapableRequest(body)) {
       try {
-        return await this.executeAgent({ model, body, stream, credentials, signal, log, proxyOptions });
+        return await this.executeAgent({ model, body, stream, credentials, signal, log, proxyOptions, providerOverrides });
       } catch (error) {
         return {
           response: new Response(JSON.stringify({
@@ -1026,7 +1027,7 @@ export class CursorExecutor extends BaseExecutor {
     }
 
     const url = this.buildUrl();
-    const headers = this.buildHeaders(credentials);
+    const headers = applyHeaderOverrides(this.buildHeaders(credentials), providerOverrides);
     const transformedBody = this.transformRequest(model, body, stream, credentials);
 
     try {

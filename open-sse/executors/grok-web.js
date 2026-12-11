@@ -1,4 +1,5 @@
 import { BaseExecutor } from "./base.js";
+import { applyHeaderOverrides } from "../utils/headerOverrides.js";
 import { ACCEPT_ENCODING } from "../utils/zstdCompat.js";
 import { PROVIDERS } from "../config/providers.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
@@ -357,7 +358,7 @@ export class GrokWebExecutor extends BaseExecutor {
     super("grok-web", PROVIDERS["grok-web"]);
   }
 
-  async execute({ model, body, stream, credentials, signal, log }) {
+  async execute({ model, body, stream, credentials, signal, log, providerOverrides = null }) {
     const messages = body?.messages;
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       const errResp = new Response(JSON.stringify({
@@ -427,6 +428,8 @@ export class GrokWebExecutor extends BaseExecutor {
       const cookieHeader = buildGrokCookieHeader(credentials.apiKey);
       if (cookieHeader) headers["Cookie"] = cookieHeader;
     }
+
+    applyHeaderOverrides(headers, providerOverrides);
 
     log?.info?.("GROK-WEB", `Query to ${model} (grok=${grokModel}, mode=${modelMode}), len=${message.length}`);
 

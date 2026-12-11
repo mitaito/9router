@@ -4,6 +4,7 @@
 // guarded by a DeepSeekHashV1 proof-of-work header; auth is the `userToken` from
 // DeepSeek localStorage exchanged for a short-lived access token via /users/current.
 import { BaseExecutor } from "./base.js";
+import { applyHeaderOverrides } from "../utils/headerOverrides.js";
 import { ACCEPT_ENCODING } from "../utils/zstdCompat.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { sseChunk } from "../utils/sse.js";
@@ -791,7 +792,7 @@ export class DeepSeekWebExecutor extends BaseExecutor {
     }
   }
 
-  async execute({ model, body, stream, credentials, signal, log }) {
+  async execute({ model, body, stream, credentials, signal, log, providerOverrides = null }) {
     const bodyObj = body || {};
 
     // chat.deepseek.com's web API only accepts {prompt, ref_file_ids,
@@ -860,6 +861,7 @@ export class DeepSeekWebExecutor extends BaseExecutor {
           "X-Client-Timezone-Offset": String(new Date().getTimezoneOffset() * -60),
           Cookie: generateFakeCookie(),
         };
+        applyHeaderOverrides(reqHeaders, providerOverrides);
         const requestPayload = {
           chat_session_id: sid,
           parent_message_id: null,

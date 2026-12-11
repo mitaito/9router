@@ -1,4 +1,6 @@
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind } from "@/shared/constants/models";
+import { getProviderOverrides } from "@/lib/providerOverrides";
+import { applyHeaderOverrides } from "open-sse/utils/headerOverrides.js";
 import {
   ALIAS_TO_ID,
   AI_PROVIDERS,
@@ -282,6 +284,7 @@ async function fetchCompatibleModelIds(connection) {
   }
 
   try {
+    applyHeaderOverrides(headers, await getProviderOverrides(connection.provider));
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 5000);
     const response = await fetch(url, {

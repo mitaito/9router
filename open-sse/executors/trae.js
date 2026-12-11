@@ -1,4 +1,5 @@
 import { BaseExecutor } from "./base.js";
+import { applyHeaderOverrides } from "../utils/headerOverrides.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { PROVIDERS } from "../config/providers.js";
 
@@ -173,8 +174,8 @@ export default class TraeExecutor extends BaseExecutor {
     }
   }
 
-  async execute({ model, body, stream, credentials, signal }) {
-    const headers = this.buildHeaders(credentials, stream !== false);
+  async execute({ model, body, stream, credentials, signal, providerOverrides = null }) {
+    const headers = applyHeaderOverrides(this.buildHeaders(credentials, stream !== false), providerOverrides);
     const psd = credentials?.providerSpecificData || {};
     const query = flattenQuery(body?.messages || []);
     const responseId = `chatcmpl-trae-${Date.now()}`;

@@ -1,4 +1,6 @@
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
+import { getProviderOverrides } from "@/lib/providerOverrides";
+import { applyHeaderOverrides } from "open-sse/utils/headerOverrides.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
@@ -573,7 +575,10 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
       const res = await fetchWithConnectionProxy(`${modelsBase.replace(/\/$/, "")}/models`, {
-        headers: { "Authorization": `Bearer ${connection.apiKey}` },
+        headers: applyHeaderOverrides(
+          { "Authorization": `Bearer ${connection.apiKey}` },
+          await getProviderOverrides(connection.provider),
+        ),
       }, effectiveProxy);
       return { valid: res.ok, error: res.ok ? null : "Invalid API key or base URL" };
     } catch (err) {
@@ -591,12 +596,12 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
       const model = connection.defaultModel || "claude-3-haiku-20240307";
       const res = await fetchWithConnectionProxy(messagesUrl, {
         method: "POST",
-        headers: {
+        headers: applyHeaderOverrides({
           "x-api-key": connection.apiKey,
           "anthropic-version": "2023-06-01",
           "content-type": "application/json",
           "Authorization": `Bearer ${connection.apiKey}`,
-        },
+        }, await getProviderOverrides(connection.provider)),
         body: JSON.stringify({
           model,
           max_tokens: 1,

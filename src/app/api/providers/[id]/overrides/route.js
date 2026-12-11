@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { getSettings, updateSettings } from "@/lib/localDb";
+import { getProviderOverrides, setProviderOverrides } from "@/lib/providerOverrides";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { resolveProviderAlias } from "open-sse/services/model.js";
+import { supportsHeaderOverrides } from "open-sse/utils/headerOverrides.js";
 
 export const dynamic = "force-dynamic";
 
@@ -58,11 +59,6 @@ function normalizeOverride({ headers }) {
   return { override: Object.keys(out).length ? out : null };
 }
 
-async function readOverrides() {
-  const settings = await getSettings();
-  return settings.providerOverrides || {};
-}
-
 /**
  * GET /api/providers/[id]/overrides — user override for this provider
  */
@@ -71,11 +67,12 @@ export async function GET(request, { params }) {
     const { id } = await params;
     // URL may use an alias (gcli, cc…) — key everything by canonical registry id
     const canonical = resolveProviderAlias(id);
-    const override = (await readOverrides())[canonical] || {};
+    const override = await getProviderOverrides(canonical);
     // Built-in headers come straight from the registry transport — single source of
     // truth, so the UI pre-fills exactly what this provider sends upstream.
     return NextResponse.json({
-      headers: override.headers || {},
+      supported: supportsHeaderOverrides(canonical),
+      headers: override?.headers || {},
       builtinHeaders: PROVIDERS[canonical]?.headers || {},
     });
   } catch (error) {
@@ -97,11 +94,7 @@ export async function PUT(request, { params }) {
     if (error) {
       return NextResponse.json({ error }, { status: 400 });
     }
-    const current = await readOverrides();
-    const next = { ...current };
-    if (override) next[canonical] = override;
-    else delete next[canonical];
-    await updateSettings({ providerOverrides: next });
+    await setProviderOverrides(canonical, override);
     return NextResponse.json({ headers: override?.headers || {} });
   } catch (error) {
     console.log("Error saving provider overrides:", error);
