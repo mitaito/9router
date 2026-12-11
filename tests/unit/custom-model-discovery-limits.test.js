@@ -34,7 +34,7 @@ describe.each(["openai-compatible-chat-1", "anthropic-compatible-1"])("discovere
 
   it("does not turn the picker's guess into a saved limit", async () => {
     const [model] = await discover(provider, [{ id: "unknown-model" }]);
-    expect(model.contextLength).toBe(200000);
+    expect(model.contextLength).toBe(128000);
     expect(model.caps).toBeUndefined();
   });
 });

@@ -179,7 +179,7 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
             setModels((prev) => prev.filter((m) => !vals.has(m)));
           }}
           activeProviders={activeProviders} modelAliases={modelAliases}
-          title="Add Model to Combo" kindFilter={kindFilter}
+          title="Add Model to Combo" kindFilter={kindFilter} contextFilter
           addedModelValues={models} closeOnSelect={false} />
       )}
     </>

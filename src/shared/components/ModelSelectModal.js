@@ -21,6 +21,14 @@ const PROVIDER_ORDER = [
   ...Object.keys(APIKEY_PROVIDERS),
 ];
 
+// Context-window presets for the optional picker filter. Thresholds are
+// inclusive: a 128k model qualifies for "128k+" and a 1M one for "1M+".
+const CONTEXT_FILTER_OPTIONS = [
+  { value: 0, label: "All" },
+  { value: 128000, label: "128k+" },
+  { value: 1000000, label: "1M+" },
+];
+
 // Providers with per-account live catalogs live in selectableModels so the Combo
 // picker, the CLI-tool cards and /api/providers/[id]/models cannot drift apart
 // (commandcode models were unreachable from the cards for exactly that reason).
@@ -83,6 +91,7 @@ export default function ModelSelectModal({
   modelAliases = {},
   kindFilter = null,
   capFilter = null,
+  contextFilter = false,
   addedModelValues = [],
   closeOnSelect = true,
   allowProviderWildcard = false,
@@ -128,6 +137,10 @@ export default function ModelSelectModal({
 
   const { getCaps } = useModelCaps();
   const [searchQuery, setSearchQuery] = useState("");
+  // Minimum context window (tokens) the picked models must have. 0 = no filter.
+  // Only shown when the caller opts in (combo pickers), and compared with >=
+  // so the 128k floor and 1M windows match their advertised size exactly.
+  const [minContext, setMinContext] = useState(0);
   const [combos, setCombos] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
   const [customModels, setCustomModels] = useState([]);
@@ -498,6 +511,12 @@ export default function ModelSelectModal({
         models = models.filter((m) => getCaps(m.value)?.[capFilter] === true);
         if (models.length === 0) return;
       }
+      // Filter by context window. A model nothing states a window for resolves
+      // to the generic floor via getCaps, so it is judged on that floor.
+      if (minContext > 0) {
+        models = models.filter((m) => (getCaps(m.value)?.contextWindow || 0) >= minContext);
+        if (models.length === 0) return;
+      }
       if (!parsedQuery.isEmpty) {
         const providerNameMatches = matchesSearch(group.name, parsedQuery);
         const aliasMatches = allowProviderWildcard && (
@@ -527,7 +546,7 @@ export default function ModelSelectModal({
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard]);
+  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, capFilter, minContext, getCaps]);
 
   // Visible models available for batch actions (excluding placeholders)
   const visibleModels = useMemo(() => {
@@ -646,6 +665,26 @@ export default function ModelSelectModal({
             )}
           </div>
         </div>
+
+        {contextFilter && (
+          <div className="flex items-center gap-1.5 px-1">
+            <span className="text-[11px] text-text-muted">{translate("Context")}</span>
+            {CONTEXT_FILTER_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setMinContext(opt.value)}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                  minContext === opt.value
+                    ? "bg-brand-500/10 text-primary border-brand-500/40"
+                    : "bg-surface text-text-muted border-border hover:text-text-main hover:border-brand-500/50"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {!closeOnSelect && visibleModels.length > 0 && (
           <div className="flex items-center justify-between px-1 text-[11px] text-text-muted">
@@ -845,6 +884,7 @@ ModelSelectModal.propTypes = {
   size: PropTypes.string,
   modelAliases: PropTypes.object,
   kindFilter: PropTypes.string,
+  contextFilter: PropTypes.bool,
   addedModelValues: PropTypes.arrayOf(PropTypes.string),
   closeOnSelect: PropTypes.bool,
   allowProviderWildcard: PropTypes.bool,

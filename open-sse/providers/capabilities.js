@@ -65,7 +65,7 @@ export const DEFAULT_CAPABILITIES = {
   thinkingRange: null,       // { min, max } for budget formats; null = no clamp
   thinkingEffortSupported: false, // zai format only: model accepts a reasoning_effort level (GLM-5.2+; older GLM ignores it)
   // limits (tokens)
-  contextWindow: 200000,
+  contextWindow: 128000,
   maxOutput: 64000,
 };
 
@@ -553,6 +553,10 @@ PROVIDER_CAPABILITIES["sensenova-intl"] = {
   "sensenova-6.7-flash-lite": SENSENOVA_INTL_CHAT,
 };
 
+// Claude's advertised 200k window, stated on its patterns rather than inherited
+// from the generic floor (which is smaller) so a new default cannot shrink it.
+const CLAUDE_200K_CAPS = { contextWindow: 200000 };
+
 /**
  * Pattern fallback — glob (* = wildcard), matched case-insensitively and
  * anchored (^...$) so a pattern must match the full model id. ORDER MATTERS:
@@ -571,13 +575,15 @@ export const PATTERN_CAPABILITIES = [
   // PDF input is supported by current Claude families. Keep legacy/generic
   // fallbacks conservative instead of inferring PDF support from vision alone.
   // https://platform.claude.com/docs/en/build-with-claude/pdf-support
-  { pattern: "*claude*haiku-5*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*haiku-4*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*opus-4*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*sonnet-4*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*haiku*",  caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*opus*",   caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
-  { pattern: "*claude*sonnet*", caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  // Claude's 200k window is stated explicitly (not inherited from the generic
+  // floor, which is smaller) so a new default cannot shrink it.
+  { pattern: "*claude*haiku-5*", caps: { ...CLAUDE_200K_CAPS, vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*haiku-4*", caps: { ...CLAUDE_200K_CAPS, vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*opus-4*", caps: { ...CLAUDE_200K_CAPS, vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*sonnet-4*", caps: { ...CLAUDE_200K_CAPS, vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*haiku*",  caps: { ...CLAUDE_200K_CAPS, vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*opus*",   caps: { ...CLAUDE_200K_CAPS, vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
+  { pattern: "*claude*sonnet*", caps: { ...CLAUDE_200K_CAPS, vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
   { pattern: "*claude*fable*",  caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget", contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude*mythos*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget", contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude-3*",      caps: { vision: true } },
