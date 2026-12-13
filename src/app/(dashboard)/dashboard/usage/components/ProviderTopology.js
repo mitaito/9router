@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import {
   ReactFlow,
@@ -408,29 +408,66 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
   const rfInstance = useRef(null);
   const containerRef = useRef(null);
   const fitOpts = { padding: 0.2, duration: 200 };
+  // Only mount React Flow once the wrapper has a real layout box. Mounting
+  // inside a hidden/unlaid-out subtree (tab switch, browser tab hidden)
+  // makes xyflow init with width/height 0: getInitialState skips its
+  // fitView, useResizeHandler falls back to 500x500, and resolveFitView
+  // then computes a bogus viewport from 0x0 (zoom clamped to minZoom,
+  // nodes effectively off-screen) — the canvas stays blank until a
+  // genuine resize. Gating on a positive measured size (and re-measuring
+  // on visibilitychange) guarantees xyflow only ever sees real bounds.
+  const [ready, setReady] = useState(false);
+  const readyRef = useRef(false);
+
+  const tryFit = useCallback(() => {
+    const el = containerRef.current;
+    const inst = rfInstance.current;
+    if (!el || !inst) return;
+    if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    inst.fitView(fitOpts);
+  }, []);
+
   const onInit = useCallback((instance) => {
     rfInstance.current = instance;
-    setTimeout(() => instance.fitView(fitOpts), 50);
-  }, []);
+    requestAnimationFrame(() => tryFit());
+  }, [tryFit]);
 
-  // Re-fit on container resize
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (rfInstance.current) rfInstance.current.fitView(fitOpts);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (!el) return undefined;
 
-  // Re-fit when node count/layout changes
+    const measure = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0 && !readyRef.current) {
+        readyRef.current = true;
+        setReady(true);
+      }
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        measure();
+        requestAnimationFrame(() => tryFit());
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      ro.disconnect();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [tryFit]);
+
+  // Re-fit when node count/layout changes (ready-gated inside tryFit)
   useEffect(() => {
-    if (rfInstance.current) {
-      const id = setTimeout(() => rfInstance.current.fitView(fitOpts), 50);
-      return () => clearTimeout(id);
-    }
-  }, [nodes.length]);
+    if (!ready) return undefined;
+    const id = setTimeout(() => tryFit(), 50);
+    return () => clearTimeout(id);
+  }, [nodes.length, ready, tryFit]);
 
   return (
     <div ref={containerRef} className="h-[320px] w-full min-w-0 rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]">
@@ -438,7 +475,7 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
         <div className="h-full flex items-center justify-center text-text-muted text-sm">
           No providers connected
         </div>
-      ) : (
+      ) : !ready ? null : (
         <ReactFlow
           key={providersKey}
           nodes={nodes}
