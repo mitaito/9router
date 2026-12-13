@@ -9,10 +9,10 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer,
   Cell,
 } from "recharts";
 import Card from "@/shared/components/Card";
+import ChartContainer from "./ChartContainer";
 import { fmtCompactTokens } from "./tokenDisplay";
 
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#10b981", "#f97316"];
@@ -62,8 +62,9 @@ export default function ProviderBarChart({ byProvider }) {
       {!chartData.length ? (
         <div className="h-44 flex items-center justify-center text-text-muted text-sm">No provider usage yet</div>
       ) : (
-        <ResponsiveContainer width="100%" height={180}>
-          <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+        <ChartContainer height={180}>
+          {({ width, height }) => (
+          <BarChart width={width} height={height} data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
             <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" strokeOpacity={0.6} vertical={false} />
             <XAxis
               dataKey="name"
@@ -97,7 +98,8 @@ export default function ProviderBarChart({ byProvider }) {
               ))}
             </Bar>
           </BarChart>
-        </ResponsiveContainer>
+          )}
+        </ChartContainer>
       )}
     </Card>
   );

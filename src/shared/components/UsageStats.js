@@ -203,7 +203,7 @@ const PERIODS = [
   { value: "all", label: "All" },
 ];
 
-export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false } = {}) {
+export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false, refreshSignal = 0, onRefreshed } = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -255,7 +255,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       .catch(() => {});
   }, []);
 
-  // Fetch filtered stats via REST when period changes
+  // Fetch filtered stats via REST when period changes (or a manual refresh
+  // bumps refreshSignal). Manual refresh keeps the previous stats on screen
+  // (fetching spinner only) instead of blanking the whole page.
   useEffect(() => {
     // First load: show full spinner; subsequent: show subtle fetching indicator
     if (isInitialLoad.current) {
@@ -265,9 +267,11 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       setFetching(true);
     }
 
+    let cancelled = false;
     fetch(`/api/usage/stats?period=${period}`)
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
+        if (cancelled) return;
         if (data) {
           hasLoadedStats.current = true;
           setStats((prev) => ({ ...prev, ...data }));
@@ -275,10 +279,57 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       })
       .catch(() => {})
       .finally(() => {
+        if (cancelled) return;
         setLoading(false);
         setFetching(false);
+        if (refreshSignal > 0) onRefreshed?.();
       });
-  }, [period]);
+    return () => {
+      cancelled = true;
+    };
+  }, [period, refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-fetch the connected-provider list on manual refresh too (new providers
+  // connected elsewhere should appear in the topology without a page reload).
+  // The initial-load effect above already covers first mount; this only runs
+  // when refreshSignal changes after mount.
+  const didRefreshProviders = useRef(false);
+  useEffect(() => {
+    if (refreshSignal === 0) return undefined;
+    if (!didRefreshProviders.current) {
+      didRefreshProviders.current = true;
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      fetch("/api/providers").then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/provider-nodes").then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([d, nodesData]) => {
+        if (cancelled) return;
+        const nodeNameMap = {};
+        for (const node of nodesData?.nodes || []) {
+          nodeNameMap[node.id] = node.name;
+        }
+        const seen = new Set();
+        const unique = (d?.connections || []).filter((c) => {
+          if (c.isActive === false) return false;
+          if (!isLLMProvider(c.provider)) return false;
+          if (AI_PROVIDERS[c.provider]?.hidden) return false;
+          if (seen.has(c.provider)) return false;
+          seen.add(c.provider);
+          return true;
+        }).map((c) => ({ ...c, nodeName: nodeNameMap[c.provider] || null }));
+        const noAuthProviders = Object.values(FREE_PROVIDERS)
+          .filter((p) => p.noAuth && !p.hidden && !seen.has(p.id) && isLLMProvider(p.id))
+          .map((p) => ({ provider: p.id, name: p.name }));
+        setProviders([...unique, ...noAuthProviders]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
 
   // SSE connection - real-time updates for activeRequests + recentRequests only
   useEffect(() => {
@@ -485,7 +536,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       )}
 
       {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <UsageChart period={period} />}
+      {loading ? spinner : <UsageChart period={period} refreshSignal={refreshSignal} />}
 
       {/* Provider and model breakdown charts */}
       {!loading && (stats.byProvider || stats.byModel) && (
