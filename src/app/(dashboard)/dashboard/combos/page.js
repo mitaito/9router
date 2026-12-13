@@ -7,9 +7,8 @@ import { CSS } from "@dnd-kit/utilities";
 import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import { Card, Button, Modal, Input, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBadges, Select, Toggle, Badge, SmartPolicyModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { useModelCaps } from "@/shared/hooks/useModelCaps";
-import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
-import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
+import { aggregateComboCapabilities, getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { resolveProviderId, AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { formatTokenLimit } from "@/shared/utils/modelTokenLimits";
 import { translate } from "@/i18n/runtime";
 
@@ -76,13 +75,25 @@ export default function CombosPage() {
   const [activeProviders, setActiveProviders] = useState([]);
   const [comboStrategies, setComboStrategies] = useState({});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
-  const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
   const [presetLoading, setPresetLoading] = useState(null); // "cursor" | "claude" | null
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const { copied, copy } = useCopyToClipboard();
+
+  // Resolve caps for a "provider/model" or bare model id — sync, reads only the
+  // static capability tables (no /api/models fetch). The combos page needs caps
+  // only for models already in combos, so resolving per-model on demand avoids
+  // loading the whole 1.5k-model catalog on every page mount.
+  function getModelCaps(fullId) {
+    if (!fullId) return null;
+    const slash = fullId.indexOf("/");
+    const alias = slash === -1 ? null : fullId.slice(0, slash);
+    const model = slash === -1 ? fullId : fullId.slice(slash + 1);
+    const provider = alias ? (ALIAS_TO_ID[alias] || alias) : null;
+    return getCapabilitiesForModel(provider, model);
+  }
 
   useEffect(() => {
     fetchData();
@@ -573,7 +584,7 @@ export default function CombosPage() {
                 <ComboCard
                   key={combo.id}
                   combo={combo}
-                  getCaps={getCaps}
+                  getCaps={getModelCaps}
                   comboByName={comboByName}
                   activeProviders={activeProviders}
                   copied={copied}
@@ -596,7 +607,7 @@ export default function CombosPage() {
         capacityAdapter={capacityAdapter}
         onChange={handleSetCapacityAdapter}
         activeProviders={activeProviders}
-        getCaps={getCaps}
+        getCaps={getModelCaps}
       />
 
       {/* Create Modal - Use key to force remount and reset state */}
