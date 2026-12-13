@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildModelList } from "@/lib/modelList";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { ALIAS_TO_ID } from "@/shared/constants/providers";
 
@@ -8,22 +9,12 @@ export const dynamic = "force-dynamic";
 // unbounded number of models. A combos page references at most a few hundred.
 const MAX_IDS = 2000;
 
-// Resolve capabilities for a "provider/model" or bare model id. Runs on the
-// server, where instrumentation.js has installed the synced models.dev catalog
-// (setCatalogSource → globalThis). A browser-side call to getCapabilitiesForModel
-// cannot see that catalog, so catalog-only limits would fall back to the 128k
-// floor; resolving here keeps the client's numbers correct without shipping the
-// whole 1.5k-model list to the page.
-function resolveCaps(fullId) {
-  if (!fullId || typeof fullId !== "string") return null;
-  const slash = fullId.indexOf("/");
-  const alias = slash === -1 ? null : fullId.slice(0, slash);
-  const model = slash === -1 ? fullId : fullId.slice(slash + 1);
-  const provider = alias ? (ALIAS_TO_ID[alias] || alias) : null;
-  return getCapabilitiesForModel(provider, model);
-}
-
 // POST /api/models/caps - Resolve capabilities for a caller-supplied set of ids.
+//
+// The synced models.dev catalog is installed server-side only (instrumentation.js
+// → setCatalogSource), so the browser cannot resolve catalog-only limits and
+// would report the generic 128k floor. Resolve here instead, using the exact
+// same builder that backs GET /api/models so the two never disagree.
 export async function POST(request) {
   try {
     const body = await request.json();
@@ -32,22 +23,56 @@ export async function POST(request) {
       return NextResponse.json({ error: `Too many ids (max ${MAX_IDS})` }, { status: 400 });
     }
 
+    const models = await buildModelList();
+
+    // Mirror the client maps useModelCaps built: fullModel / routedModel /
+    // prefixedModel are qualified keys; `model` is the bare-id fallback. Last
+    // write wins, matching the client's original assignment order.
+    const byFull = new Map();
+    const byId = new Map();
+    for (const m of models) {
+      if (!m.caps) continue;
+      for (const key of [m.fullModel, m.routedModel, m.prefixedModel]) {
+        if (key) byFull.set(key, m.caps);
+      }
+      if (m.model) byId.set(m.model, m.caps);
+    }
+
     // Null-prototype maps: ids are caller-supplied, and a key like "__proto__"
     // must not reach the Object.prototype setter instead of becoming a plain entry.
     const caps = Object.create(null);
     const limits = Object.create(null);
     for (const id of ids) {
       if (typeof id !== "string" || !id) continue;
-      const c = resolveCaps(id);
-      if (!c) continue;
+
+      // Qualified "provider/model" takes the exact row; a bare id falls back to
+      // the bare-id map, exactly like the client resolveCaps did.
+      let hit = byFull.get(id) || (id.includes("/") ? null : byId.get(id));
+      if (!hit) {
+        // Unlisted id (a hand-typed combo member, passthrough model): resolve
+        // from the capability tables, mapping the UI alias to its provider id.
+        const slash = id.indexOf("/");
+        const alias = slash === -1 ? null : id.slice(0, slash);
+        const model = slash === -1 ? id : id.slice(slash + 1);
+        const provider = alias ? (ALIAS_TO_ID[alias] || alias) : null;
+        const c = getCapabilitiesForModel(provider, model);
+        hit = {
+          vision: c.vision,
+          search: c.search,
+          reasoning: c.reasoning,
+          contextWindow: c.contextWindow,
+          maxOutput: c.maxOutput,
+        };
+      }
+
       caps[id] = {
-        vision: c.vision,
-        search: c.search,
-        reasoning: c.reasoning,
-        contextWindow: c.contextWindow,
-        maxOutput: c.maxOutput,
+        vision: hit.vision,
+        search: hit.search,
+        reasoning: hit.reasoning,
+        contextWindow: hit.contextWindow,
+        maxOutput: hit.maxOutput,
       };
-      limits[id] = { contextWindow: c.contextWindow, maxOutput: c.maxOutput };
+      limits[id] = { contextWindow: hit.contextWindow, maxOutput: hit.maxOutput };
     }
 
     return NextResponse.json({ caps, limits });
