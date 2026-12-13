@@ -31,7 +31,8 @@ function getProviderImageUrl(providerId) {
 }
 
 // Custom provider node - rectangle with image + name
-function ProviderNode({ data }) {
+function ProviderNode({ data, width, height }) {
+  const hasMeasuredSize = (width || 0) > 0 && (height || 0) > 0;
   const { label, color, imageUrl, textIcon, active } = data;
   const [imgError, setImgError] = useState(false);
   return (
@@ -41,6 +42,7 @@ function ProviderNode({ data }) {
         borderColor: active ? color : "var(--color-border)",
         boxShadow: active ? `0 0 0 3px ${color}18, 0 0 22px ${color}38` : "none",
         minWidth: "150px",
+        visibility: hasMeasuredSize ? undefined : "visible",
       }}
     >
       <Handle type="target" position={Position.Top} id="top" className="!bg-transparent !border-0 !w-0 !h-0" />
@@ -93,10 +95,12 @@ ProviderNode.propTypes = {
 };
 
 // Center 9Router node — pulse/glow on card only (no expanding rings)
-function RouterNode({ data }) {
+function RouterNode({ data, width, height }) {
+  const hasMeasuredSize = (width || 0) > 0 && (height || 0) > 0;
   const powering = (data.activeCount || 0) > 0;
   return (
     <div
+      style={hasMeasuredSize ? undefined : { visibility: "visible" }}
       className={`relative z-[1] flex items-center justify-center px-5 py-3 rounded-[16px] border min-w-[130px] ${
         powering
           ? "topology-router-core border-primary bg-gradient-to-br from-primary/25 via-amber-400/20 to-cyan-400/25"
@@ -272,7 +276,7 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
   const ry = Math.max(200, rx * 0.55); // ellipse ratio ~0.55
   if (count === 0) {
     return {
-      nodes: [{ id: "router", type: "router", position: { x: 0, y: 0 }, data: { activeCount: 0 }, draggable: false }],
+      nodes: [{ id: "router", type: "router", position: { x: 0, y: 0 }, data: { activeCount: 0 }, draggable: false, initialWidth: routerW + 40, initialHeight: routerH + 8 }],
       edges: [],
     };
   }
@@ -286,6 +290,8 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
     position: { x: -routerW / 2, y: -routerH / 2 },
     data: { activeCount: activeSet.size },
     draggable: false,
+    initialWidth: routerW + 40,
+    initialHeight: routerH + 8,
   });
 
   const edgeStyle = (active, last, error) => {
@@ -332,6 +338,8 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
       position: { x: cx - nodeW / 2, y: cy - nodeH / 2 },
       data,
       draggable: false,
+      initialWidth: nodeW + 24,
+      initialHeight: nodeH + 24,
     });
 
     edges.push({
