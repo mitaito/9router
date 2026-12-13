@@ -8,18 +8,48 @@
 //
 // The profile persists, so a repeat login usually finds the session still
 // alive and resolves in one poll — and a warm profile keeps cf_clearance.
+//
+// Container / headless hosts (Docker, Codespaces, bare VPS without a display)
+// cannot run a headed local browser. In that mode set NINEROUTER_CDP_URL to a
+// Chrome instance launched with `--remote-debugging-port=9222` and we drive it
+// via the Chrome DevTools Protocol instead.
 
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { join } from "node:path";
 import { loadRuntimeDep } from "./lazyRuntime.js";
 import { getWebLoginConfig } from "./webLoginConfig.js";
 import { getWritableDataDir } from "../utils/writableDataDir.js";
 import { pruneProfileCaches, formatBytes } from "./browserProfileCache.js";
-import { resolveSystemChromeExecutable } from "../executors/browserExecutableCheck.js";
+import { resolveSystemChromeExecutable, isMissingDisplay } from "../executors/browserExecutableCheck.js";
 
 const POLL_INTERVAL_MS = 1500;
 const LOGIN_TIMEOUT_MS = 300000;
+
+// Default Chrome remote-debugging endpoint. Set NINEROUTER_CDP_URL to override.
+// The user must launch Chrome with `--remote-debugging-port=9222` (and, in a
+// headless container, `--headless=new --no-sandbox --disable-gpu`).
+const DEFAULT_CDP_URL = "ws://localhost:9222";
+
+/** Container / headless / otherwise restricted host: no local headed Chrome can run here. */
+export function isRestrictedEnvironment() {
+  // Codespaces / GitHub Codespaces
+  if (process.env.CODESPACES === "true" || process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN) {
+    return "GitHub Codespaces";
+  }
+
+  // Docker
+  if (existsSync("/.dockerenv")) return "Docker";
+  try {
+    const cgroup = readFileSync("/proc/1/cgroup", "utf8");
+    if (cgroup.includes("docker")) return "Docker";
+  } catch { /* ignore */ }
+
+  // No display server → a headed browser cannot paint
+  if (!process.env.DISPLAY && process.platform === "linux") return "headless";
+
+  return null;
+}
 
 // Shared browser profiles: one Google login in a profile makes every
 // "Continue with Google" provider login a single click.
@@ -190,17 +220,70 @@ async function launchLoginBrowser(chromium, dir, executablePath) {
 
 async function runLogin(session, config) {
   const { chromium } = await loadRuntimeDep("playwright-core");
+  const restricted = isRestrictedEnvironment();
+  const cdpUrl = process.env.NINEROUTER_CDP_URL || DEFAULT_CDP_URL;
   const executablePath = resolveSystemChromeExecutable();
-  if (!executablePath) {
-    throw new Error("No Chrome/Chromium executable found — set CHROME_PATH or install Google Chrome");
-  }
-  const dir = profileDir(session.profile);
-  mkdirSync(dir, { recursive: true });
 
-  const context = await launchLoginBrowser(chromium, dir, executablePath);
+  const dir = profileDir(session.profile);
+  let persistent = false; // true when we own a persistent profile dir to clean up
+
+  // `browser` (CDP Browser object, set only in CDP branches) vs `context` (the
+  // BrowserContext we navigate + harvest cookies from). Both branches must end
+  // with `context` being a BrowserContext.
+  let browser;
+  let context;
+
+  // Container / headless hosts cannot run a headed local browser. In that mode
+  // we drive an already-running Chrome via the Chrome DevTools Protocol instead.
+  // The user must launch Chrome with `--remote-debugging-port=9222` (and, in a
+  // headless container, `--headless=new --no-sandbox --disable-gpu`).
+  if (restricted) {
+    browser = await chromium.connectOverCDP(cdpUrl).catch((error) => {
+      throw new Error(
+        `Web login runs in a ${restricted} environment and needs a remote Chrome via the Chrome DevTools Protocol. ` +
+        `Set NINEROUTER_CDP_URL to a running Chrome instance (default ${DEFAULT_CDP_URL}) and launch Chrome with --remote-debugging-port=9222. Underlying error: ${error?.message || error}`,
+      );
+    });
+    const contexts = browser.contexts() || [];
+    context = contexts[0] || (await browser.newBrowserContext());
+  } else if (executablePath) {
+    try {
+      context = await launchLoginBrowser(chromium, dir, executablePath);
+      persistent = true;
+    } catch (error) {
+      if (isMissingDisplay(error?.message)) {
+        // Host has Chrome but no display (e.g. bare VPS). Fall back to CDP if
+        // configured, otherwise surface a clear message.
+        if (cdpUrl) {
+          browser = await chromium.connectOverCDP(cdpUrl).catch((cdpError) => {
+            throw new Error(
+              `Chrome exists at ${executablePath} but this host has no display server to run a headed browser. ` +
+              `Set NINEROUTER_CDP_URL to a remote Chrome instance (default ${DEFAULT_CDP_URL}) launched with --remote-debugging-port=9222. Underlying CDP error: ${cdpError?.message || cdpError}`,
+            );
+          });
+          const contexts = browser.contexts() || [];
+          context = contexts[0] || (await browser.newBrowserContext());
+        } else {
+          throw new Error(
+            `Chrome exists at ${executablePath} but this host has no display server to run a headed browser. ` +
+            `Run Chrome with --remote-debugging-port=9222 and set NINEROUTER_CDP_URL, or set CHROME_PATH/NINEROUTER_BROWSER_BIN to a Chrome ` +
+            "that can run headed.",
+          );
+        }
+      } else {
+        throw error;
+      }
+    }
+  } else {
+    throw new Error(
+      "No Chrome/Chromium executable found — set CHROME_PATH or NINEROUTER_BROWSER_BIN, or install Google Chrome. " +
+      "In a container/headless environment, set NINEROUTER_CDP_URL to a running Chrome instance (launch with --remote-debugging-port=9222).",
+    );
+  }
+
+  const page = context.pages()[0] || (await context.newPage());
 
   try {
-    const page = context.pages()[0] || (await context.newPage());
     await page.goto(config.loginUrl, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
 
     const deadline = Date.now() + LOGIN_TIMEOUT_MS;
@@ -232,13 +315,18 @@ async function runLogin(session, config) {
     session.status = "timeout";
     session.error = "Login window timed out after 5 minutes — try again";
   } finally {
-    await context.close().catch(() => {});
-    clearStaleSingletonLocks(dir);
-    // Chrome's caches balloon far past the session data we keep; drop them
-    // while the profile is closed and rebuilding is free.
-    const pruned = pruneProfileCaches(dir);
-    if (pruned.freedBytes > 0) {
-      console.log("[webLogin] pruned", formatBytes(pruned.freedBytes), "from profile", session.profile);
+    if (persistent) {
+      await context.close().catch(() => {});
+      clearStaleSingletonLocks(dir);
+      // Chrome's caches balloon far past the session data we keep; drop them
+      // while the profile is closed and rebuilding is free.
+      const pruned = pruneProfileCaches(dir);
+      if (pruned.freedBytes > 0) {
+        console.log("[webLogin] pruned", formatBytes(pruned.freedBytes), "from profile", session.profile);
+      }
+    } else {
+      // CDP context: just close the page/context we created, leave the remote browser running.
+      try { await context.close(); } catch { /* ignore */ }
     }
   }
 }

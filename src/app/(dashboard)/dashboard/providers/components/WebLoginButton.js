@@ -246,6 +246,14 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
                     {translate("Login failed")}
                   </div>
                   {message && <p className="pl-6 text-xs text-red-500 break-words">{message}</p>}
+                  {message &&
+                    /chrome|executable|display|CDP|container|headless/i.test(message) && (
+                      <p className="pl-6 text-xs text-text-muted">
+                        Running in a container or headless host? Launch Chrome with
+                        <code className="bg-sidebar px-1 rounded">--remote-debugging-port=9222</code> and set{" "}
+                        <code className="bg-sidebar px-1 rounded">NINEROUTER_CDP_URL</code> on the server.
+                      </p>
+                    )}
                 </div>
               ) : (
                 <ol className="flex flex-col gap-2">

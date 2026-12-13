@@ -1,3 +1,8 @@
+# Unreleased
+
+## Fixes
+- **Web login**: fix "No Chrome/Chromium executable found" in container, Codespaces and headless hosts. `resolveSystemChromeExecutable()` now also finds user-installed Chrome (Homebrew Caskroom, `~/Applications`, `~/.local`, Flatpak, Snap), and web login falls back to driving a remote Chrome via the Chrome DevTools Protocol (`NINEROUTER_CDP_URL`, default `ws://localhost:9222`) when a headed local browser cannot run. Documented `NINEROUTER_BROWSER_BIN`, `CHROME_PATH` and `NINEROUTER_CDP_URL` in `.env.example`.
+
 # v0.6.1 (2026-12-11)
 
 ## Features
