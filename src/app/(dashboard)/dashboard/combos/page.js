@@ -80,14 +80,20 @@ export default function CombosPage() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  // Server-resolved caps for the model ids this page actually references. The
+  // synced models.dev catalog lives server-side only, so resolving in the browser
+  // (getCapabilitiesForModel) would miss catalog-only limits and report the 128k
+  // floor. We ask the server for just these ids instead of the whole catalog.
+  const [modelCaps, setModelCaps] = useState({});
   const { copied, copy } = useCopyToClipboard();
 
-  // Resolve caps for a "provider/model" or bare model id — sync, reads only the
-  // static capability tables (no /api/models fetch). The combos page needs caps
-  // only for models already in combos, so resolving per-model on demand avoids
-  // loading the whole 1.5k-model catalog on every page mount.
+  // Local, catalog-less fallback for the brief window before the fetch lands (or
+  // if it fails). Known models resolve correctly from the static tables; ones
+  // whose limits only exist in the catalog show the 128k floor until replaced.
   function getModelCaps(fullId) {
     if (!fullId) return null;
+    const resolved = modelCaps[fullId];
+    if (resolved) return resolved;
     const slash = fullId.indexOf("/");
     const alias = slash === -1 ? null : fullId.slice(0, slash);
     const model = slash === -1 ? fullId : fullId.slice(slash + 1);
@@ -223,6 +229,48 @@ export default function CombosPage() {
       setLoading(false);
     }
   };
+
+  // Collect every model id referenced by the loaded combos (including nested
+  // combo members and the capacity-adapter pools) and resolve their caps
+  // server-side, where the synced catalog is available. Re-runs whenever the
+  // combo set or adapter changes so an edit or refresh never leaves stale caps.
+  useEffect(() => {
+    const comboByName = new Map(combos.map((c) => [c.name, c]));
+    const ids = new Set();
+    const collect = (models) => {
+      for (const m of models || []) {
+        if (typeof m !== "string") continue;
+        ids.add(m);
+        // A bare name that names another combo is a nested member.
+        if (!m.includes("/") && comboByName.has(m)) {
+          for (const inner of comboByName.get(m).models || []) {
+            if (typeof inner === "string") ids.add(inner);
+          }
+        }
+      }
+    };
+    for (const combo of combos) collect(combo.models);
+    for (const entry of Object.values(capacityAdapter || {})) collect(entry?.models);
+    // Nothing referenced: leave the existing map alone. Stale entries are never
+    // read, since getModelCaps only looks up ids a combo still names.
+    if (ids.size === 0) return undefined;
+
+    let cancelled = false;
+    fetch("/api/models/caps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [...ids] }),
+    })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.caps) return;
+        setModelCaps(data.caps);
+      })
+      .catch((error) => {
+        console.log("Error fetching model caps:", error);
+      });
+    return () => { cancelled = true; };
+  }, [combos, capacityAdapter]);
 
   const handleSetCapacityAdapter = async (next) => {
     setCapacityAdapter(next);
@@ -678,9 +726,9 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
   const routerModel = strategy.routerModel || "";
   const isFusion = current === "fusion";
   const isSmart = current === "smart";
-  // The synced catalog is server-only, so resolving here would fall back to the
-  // generic patterns and under-report the limits. getCaps carries the server's
-  // answer for /api/models.
+  // The synced catalog is server-only, so getCaps carries the server-resolved
+  // caps for these ids (fetched from /api/models/caps); without them the local
+  // fallback would report the generic patterns' 128k floor.
   const comboCaps = aggregateComboCapabilities(combo.models, comboByName, getCaps);
 
   return (
