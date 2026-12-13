@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useState, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
 import UsageStats from "@/shared/components/UsageStats";
@@ -28,6 +28,8 @@ function UsageContent() {
   const router = useRouter();
 
   const [period, setPeriod] = useState("today");
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const tabFromUrl = searchParams.get("tab");
   const activeTab = tabFromUrl && ["overview", "logs", "details"].includes(tabFromUrl)
@@ -40,6 +42,16 @@ function UsageContent() {
     params.set("tab", value);
     router.push(`/dashboard/usage?${params.toString()}`, { scroll: false });
   };
+
+  const handleRefresh = useCallback(() => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshSignal((n) => n + 1);
+  }, [refreshing]);
+
+  const handleRefreshed = useCallback(() => {
+    setRefreshing(false);
+  }, []);
 
   return (
     <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
@@ -55,19 +67,42 @@ function UsageContent() {
           className="w-full sm:w-auto"
         />
         {activeTab === "overview" && (
-          <SegmentedControl
-            options={PERIODS}
-            value={period}
-            onChange={setPeriod}
-            size="sm"
-            className="w-full sm:w-auto"
-          />
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <SegmentedControl
+              options={PERIODS}
+              value={period}
+              onChange={setPeriod}
+              size="sm"
+              className="flex-1 sm:flex-none"
+            />
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              title="Reload usage data"
+              aria-label="Reload usage data"
+              className="lg-inset inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:text-text-main disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span
+                aria-hidden="true"
+                className={`material-symbols-outlined text-[18px] ${refreshing ? "animate-spin" : ""}`}
+              >
+                refresh
+              </span>
+            </button>
+          </div>
         )}
       </div>
 
       {activeTab === "overview" && (
         <Suspense fallback={<CardSkeleton />}>
-          <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector />
+          <UsageStats
+            period={period}
+            setPeriod={setPeriod}
+            hidePeriodSelector
+            refreshSignal={refreshSignal}
+            onRefreshed={handleRefreshed}
+          />
         </Suspense>
       )}
       {activeTab === "logs" && <RequestLogger />}

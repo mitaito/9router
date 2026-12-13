@@ -9,10 +9,10 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer,
   Cell,
 } from "recharts";
 import Card from "@/shared/components/Card";
+import ChartContainer from "./ChartContainer";
 import { fmtCompactTokens } from "./tokenDisplay";
 
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
@@ -65,8 +65,11 @@ export default function TopModelsChart({ byModel }) {
       {!chartData.length ? (
         <div className="h-44 flex items-center justify-center text-text-muted text-sm">No model usage yet</div>
       ) : (
-        <ResponsiveContainer width="100%" height={180}>
+        <ChartContainer height={180}>
+          {({ width, height }) => (
           <BarChart
+            width={width}
+            height={height}
             data={chartData}
             layout="vertical"
             margin={{ top: 4, right: 40, left: 4, bottom: 4 }}
@@ -104,7 +107,8 @@ export default function TopModelsChart({ byModel }) {
               ))}
             </Bar>
           </BarChart>
-        </ResponsiveContainer>
+          )}
+        </ChartContainer>
       )}
     </Card>
   );
