@@ -68,13 +68,6 @@ function UsageContent() {
         />
         {activeTab === "overview" && (
           <div className="flex w-full items-center gap-2 sm:w-auto">
-            <SegmentedControl
-              options={PERIODS}
-              value={period}
-              onChange={setPeriod}
-              size="sm"
-              className="flex-1 sm:flex-none"
-            />
             <button
               type="button"
               onClick={handleRefresh}
@@ -90,6 +83,13 @@ function UsageContent() {
                 refresh
               </span>
             </button>
+            <SegmentedControl
+              options={PERIODS}
+              value={period}
+              onChange={setPeriod}
+              size="sm"
+              className="flex-1 sm:flex-none"
+            />
           </div>
         )}
       </div>
