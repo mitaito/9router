@@ -15,14 +15,17 @@ const LOG_LEVEL_COLORS = {
 // Distance from the bottom (px) within which the view still counts as "at bottom".
 const AT_BOTTOM_THRESHOLD_PX = 24;
 
-// Pin auto-scroll to the latest line, but only while the stick-to-bottom flag
-// is on — i.e. the user has not scrolled up / selected text / used find-in-page.
-function scrollToBottom(el) {
+function ensureBottom(el) {
   el.scrollTop = el.scrollHeight;
 }
 
 function isAtBottom(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_THRESHOLD_PX;
+}
+
+function hasSelection() {
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed);
 }
 
 function colorLine(line) {
@@ -36,12 +39,21 @@ export default function ConsoleLogClient() {
   const [logs, setLogs] = useState([]);
   const [connected, setConnected] = useState(false);
   const [hasNewBelow, setHasNewBelow] = useState(false);
+  const [followingState, setFollowingState] = useState(true);
   const logRef = useRef(null);
-  // Stick-to-bottom flag: true on (re)mount/reconnect and whenever the user
-  // scrolls back to the bottom; false as soon as they scroll up or interact
-  // (selection / find-in-page anchor). Kept in a ref so the SSE handlers and
-  // scroll listener read the live value without re-subscribing.
-  const stickRef = useRef(true);
+  // `followingRef` is the source of truth for auto-scroll. It is a ref (not
+  // state) so SSE handlers and the scroll listener read/write it without
+  // re-subscribing; the state mirror only drives the pill UI.
+  const followingRef = useRef(true);
+  const followingStateRef = useRef(true);
+
+  const setFollowing = (value) => {
+    followingRef.current = value;
+    if (followingStateRef.current !== value) {
+      followingStateRef.current = value;
+      setFollowingState(value);
+    }
+  };
 
   const handleClear = async () => {
     try {
@@ -53,15 +65,13 @@ export default function ConsoleLogClient() {
   };
 
   useEffect(() => {
-    // Fresh (re)mount starts pinned to the bottom (stickRef initial value).
-    // Every reconnect re-pins in es.onopen below.
     const es = new EventSource("/api/translator/console-logs/stream");
 
     es.onopen = () => {
       setConnected(true);
-      stickRef.current = true;
+      setFollowing(true);
       setHasNewBelow(false);
-      if (logRef.current) scrollToBottom(logRef.current);
+      if (logRef.current) ensureBottom(logRef.current);
     };
 
     es.onmessage = (e) => {
@@ -73,13 +83,13 @@ export default function ConsoleLogClient() {
           const next = [...prev, msg.line];
           return next.length > CONSOLE_LOG_CONFIG.maxLines ? next.slice(-CONSOLE_LOG_CONFIG.maxLines) : next;
         });
-        if (!stickRef.current) setHasNewBelow(true);
+        if (!followingRef.current) setHasNewBelow(true);
       } else if (msg.type === "lines") {
         setLogs((prev) => {
           const next = [...prev, ...msg.lines];
           return next.length > CONSOLE_LOG_CONFIG.maxLines ? next.slice(-CONSOLE_LOG_CONFIG.maxLines) : next;
         });
-        if (!stickRef.current) setHasNewBelow(true);
+        if (!followingRef.current) setHasNewBelow(true);
       } else if (msg.type === "clear") {
         setLogs([]);
         setHasNewBelow(false);
@@ -89,64 +99,78 @@ export default function ConsoleLogClient() {
     es.onerror = () => setConnected(false);
 
     return () => es.close();
+     
   }, []);
 
-  // Auto-scroll only while pinned. Scrolling up (wheel/touch/keyboard),
-  // starting a text selection, or opening find-in-page unpins; scrolling
-  // back within AT_BOTTOM_THRESHOLD_PX of the bottom re-pins. The listener
-  // is passive and never prevents the user's own scroll.
+  // Follow/unfollow tracking. The scroll handler is the primary signal:
+  // it fires for wheel, touch, keyboard, scrollbar drag, find-in-page and
+  // programmatic scrolls alike, and it runs *after* the browser has moved
+  // scrollTop — so "not at bottom => unfollow" holds even when the user
+  // scrolled up by less than the stick threshold. Selection and pointer
+  // interactions unfollow immediately (before any scroll happens), so a
+  // selection in progress can never be yanked. Unfollowed state clears
+  // the "new below" pill only when the user returns to the bottom.
   useEffect(() => {
     const el = logRef.current;
-    if (!el) return;
+    if (!el) return undefined;
+
+    const unpin = () => setFollowing(false);
 
     const handleScroll = () => {
-      // An active text selection or a find-in-page anchor always wins over
-      // the at-bottom check: scrolling the match into view must not re-pin.
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed) {
-        stickRef.current = false;
+      // At-bottom wins over an active selection: if the user (or the
+      // "New logs" jump) deliberately brought the viewport to the bottom,
+      // re-pin even while a selection is still active. Otherwise the
+      // scroll event fired by ensureBottom() would undo jumpToBottom().
+      // Selection protection applies whenever the viewport is *away*
+      // from the bottom — which is where reading/selection happens.
+      const atBottom = isAtBottom(el);
+      if (atBottom) {
+        setFollowing(true);
+        setHasNewBelow(false);
         return;
       }
-      const atBottom = isAtBottom(el);
-      stickRef.current = atBottom;
-      if (atBottom) setHasNewBelow(false);
-    };
-
-    const unpinOnInteract = () => {
-      stickRef.current = false;
+      if (hasSelection()) {
+        setFollowing(false);
+        return;
+      }
+      setFollowing(false);
     };
 
     const handleSelectionChange = () => {
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed) stickRef.current = false;
+      if (hasSelection()) setFollowing(false);
     };
 
     el.addEventListener("scroll", handleScroll, { passive: true });
-    el.addEventListener("mousedown", unpinOnInteract, { passive: true });
-    el.addEventListener("touchstart", unpinOnInteract, { passive: true });
-    el.addEventListener("selectstart", unpinOnInteract, { passive: true });
+    el.addEventListener("mousedown", unpin, { passive: true });
+    el.addEventListener("touchstart", unpin, { passive: true });
+    el.addEventListener("selectstart", unpin, { passive: true });
+    el.addEventListener("wheel", unpin, { passive: true });
+    el.addEventListener("keydown", unpin, { passive: true });
     document.addEventListener("selectionchange", handleSelectionChange);
 
     return () => {
       el.removeEventListener("scroll", handleScroll);
-      el.removeEventListener("mousedown", unpinOnInteract);
-      el.removeEventListener("touchstart", unpinOnInteract);
-      el.removeEventListener("selectstart", unpinOnInteract);
+      el.removeEventListener("mousedown", unpin);
+      el.removeEventListener("touchstart", unpin);
+      el.removeEventListener("selectstart", unpin);
+      el.removeEventListener("wheel", unpin);
+      el.removeEventListener("keydown", unpin);
       document.removeEventListener("selectionchange", handleSelectionChange);
     };
+     
   }, []);
 
-  // Scroll to bottom on new logs only when pinned (ref, not state, so this
-  // doesn't depend on the flag toggling and never fights a selection).
+  // Append => follow only if pinned. While paused this effect is a no-op,
+  // which is the entire point: reading position and selection never move.
   useEffect(() => {
-    if (!logRef.current || !stickRef.current) return;
-    scrollToBottom(logRef.current);
+    if (!logRef.current || !followingRef.current) return;
+    ensureBottom(logRef.current);
   }, [logs]);
 
   const jumpToBottom = () => {
-    stickRef.current = true;
+    setFollowing(true);
     setHasNewBelow(false);
-    if (logRef.current) scrollToBottom(logRef.current);
+    if (logRef.current) ensureBottom(logRef.current);
   };
 
   return (
@@ -160,7 +184,7 @@ export default function ConsoleLogClient() {
         <div className="relative">
           <div
             ref={logRef}
-            role="log" aria-live="polite" className="bg-surface-2 rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
+            role="log" aria-live="off" className="bg-surface-2 rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
           >
             {logs.length === 0 ? (
               <span className="text-text-muted">No console logs yet.</span>
@@ -172,7 +196,7 @@ export default function ConsoleLogClient() {
               </div>
             )}
           </div>
-          {hasNewBelow && (
+          {hasNewBelow && !followingState && (
             <button
               type="button"
               onClick={jumpToBottom}
