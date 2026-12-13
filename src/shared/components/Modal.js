@@ -115,7 +115,8 @@ export default function Modal({
         aria-label={title || "Dialog"}
         tabIndex={-1}
         className={cn(
-          "relative w-full lg-glass-strong",
+          // Solid, not glass: glass shows the dark scrim through and turns grey
+          "relative w-full bg-surface border border-border shadow-[var(--lg-shadow)]",
           "rounded-[28px]",
           "lg-materialize",
           sizes[size],
