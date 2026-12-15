@@ -77,7 +77,10 @@ export function resolveLimits(limitsByFull, key) {
   return getKnownLimitsForModel(alias ? (ALIAS_TO_ID[alias] || alias) : null, key.slice(slash + 1));
 }
 
-export function useModelCaps() {
+// GET /api/models is the heaviest dashboard request and holds the server's event
+// loop while it runs. Pass `enabled: false` until the requests a page needs for
+// its first paint are done, so they do not queue behind it.
+export function useModelCaps({ enabled = true } = {}) {
   const [byFull, setByFull] = useState(() => cache?.byFull || {});
   const [byId, setById] = useState(() => cache?.byId || {});
   const [limitsByFull, setLimitsByFull] = useState(() => cache?.limitsByFull || {});
@@ -89,20 +92,20 @@ export function useModelCaps() {
     };
     if (cache) {
       sync(cache);
-    } else {
+    } else if (enabled) {
       loadModelCaps().then(sync);
     }
     // Custom models change at runtime — drop the shared cache and refetch
     const invalidate = () => {
       cache = null;
-      loadModelCaps().then(sync);
+      if (enabled) loadModelCaps().then(sync);
     };
     window.addEventListener("customModelChanged", invalidate);
     return () => {
       alive = false;
       window.removeEventListener("customModelChanged", invalidate);
     };
-  }, []);
+  }, [enabled]);
 
   const getCaps = useCallback(
     (key) => resolveCaps(byFull, byId, key),
