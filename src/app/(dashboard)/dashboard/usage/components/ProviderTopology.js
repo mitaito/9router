@@ -16,13 +16,9 @@ import "@xyflow/react/dist/style.css";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 
-// Force-stop FE animation if a provider stays active longer than this
-const FE_ACTIVE_TIMEOUT_MS = 60000;
-const FE_ACTIVE_TICK_MS = 1000;
-
 // Energy orbs + electric sparks along active edges
-const KAME_PARTICLE_COUNT = 6;
-const SPARK_COUNT = 5;
+const KAME_PARTICLE_COUNT = 3;
+const SPARK_COUNT = 2;
 
 function getProviderConfig(providerId) {
   return AI_PROVIDERS[providerId] || { color: "#6b7280", name: providerId };
@@ -94,6 +90,20 @@ ProviderNode.propTypes = {
   data: PropTypes.object.isRequired,
 };
 
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(query.matches);
+    update();
+    query.addEventListener?.("change", update);
+    return () => query.removeEventListener?.("change", update);
+  }, []);
+
+  return reduced;
+}
+
 // Center 9Router node — pulse/glow on card only (no expanding rings)
 function RouterNode({ data }) {
   const powering = (data.activeCount || 0) > 0;
@@ -134,7 +144,7 @@ RouterNode.propTypes = {
   data: PropTypes.object.isRequired,
 };
 
-// Active: soft glass glow + flowing light. Idle/last/error: solid BaseEdge.
+// Active: soft glass glow + flowing light. Idle/error: solid BaseEdge.
 function TopologyEdge({
   id,
   sourceX,
@@ -155,9 +165,9 @@ function TopologyEdge({
     targetPosition,
   });
   const active = !!data?.active;
+  const reduceMotion = !!data?.reduceMotion;
   const stroke = style.stroke || "var(--color-border)";
   const gradientId = `topology-gradient-${id}`;
-  const filterId = `topology-electric-${id}`;
 
   if (!active) {
     return <BaseEdge id={id} path={edgePath} style={{ ...style, stroke }} />;
@@ -178,23 +188,16 @@ function TopologyEdge({
           <stop offset="55%" stopColor="#fbbf24" />
           <stop offset="100%" stopColor="#22d3ee" />
         </linearGradient>
-        <filter id={filterId} x="-40%" y="-40%" width="180%" height="180%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="2" result="noise">
-            <animate attributeName="baseFrequency" values="0.8;1.4;0.8" dur="0.25s" repeatCount="indefinite" />
-          </feTurbulence>
-          <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
-        </filter>
       </defs>
-      {/* Outer electric halo */}
+      {/* Outer glow */}
       <path
         d={edgePath}
         fill="none"
         stroke={`url(#${gradientId})`}
-        strokeWidth={11}
-        strokeOpacity={0.38}
+        strokeWidth={10}
+        strokeOpacity={0.32}
         strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-halo"
+        className={reduceMotion ? undefined : "topology-edge-halo"}
       />
       {/* Mid plasma */}
       <path
@@ -204,41 +207,43 @@ function TopologyEdge({
         strokeWidth={5}
         strokeOpacity={0.9}
         strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-plasma"
+        className={reduceMotion ? undefined : "topology-edge-plasma"}
       />
       {/* Hot white core */}
       <BaseEdge
         id={id}
         path={edgePath}
         style={{ stroke: "#f8fafc", strokeWidth: 2.4, opacity: 1 }}
-        className="topology-edge-kame"
+        className={reduceMotion ? undefined : "topology-edge-kame"}
       />
-      {/* Energy orbs */}
-      {Array.from({ length: KAME_PARTICLE_COUNT }, (_, i) => (
-        <circle
-          key={`${id}-p-${i}`}
-          r={i % 2 === 0 ? 4 : 2.5}
-          fill={i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#67e8f9" : "#fff"}
-          opacity={0.95}
-          style={{ filter: "drop-shadow(0 0 4px #22d3ee)" }}
-        >
-          <animateMotion dur={`${0.4 + i * 0.08}s`} repeatCount="indefinite" path={edgePath} begin={`${i * 0.09}s`} />
-        </circle>
-      ))}
-      {/* Electric sparks */}
-      {Array.from({ length: SPARK_COUNT }, (_, i) => (
-        <circle key={`${id}-s-${i}`} r={1.8} fill="#e0f2fe" opacity={0}>
-          <animate
-            attributeName="opacity"
-            values="0;1;0;0;1;0"
-            dur={`${0.35 + (i % 3) * 0.1}s`}
-            begin={`${i * 0.07}s`}
-            repeatCount="indefinite"
-          />
-          <animateMotion dur={`${0.28 + i * 0.05}s`} repeatCount="indefinite" path={edgePath} begin={`${i * 0.11}s`} />
-        </circle>
-      ))}
+      {!reduceMotion && (
+        <>
+          {/* Energy orbs */}
+          {Array.from({ length: KAME_PARTICLE_COUNT }, (_, i) => (
+            <circle
+              key={`${id}-p-${i}`}
+              r={i % 2 === 0 ? 4 : 2.5}
+              fill={i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#67e8f9" : "#fff"}
+              opacity={0.95}
+            >
+              <animateMotion dur={`${0.4 + i * 0.08}s`} repeatCount="indefinite" path={edgePath} begin={`${i * 0.09}s`} />
+            </circle>
+          ))}
+          {/* Electric sparks */}
+          {Array.from({ length: SPARK_COUNT }, (_, i) => (
+            <circle key={`${id}-s-${i}`} r={1.8} fill="#e0f2fe" opacity={0}>
+              <animate
+                attributeName="opacity"
+                values="0;1;0;0;1;0"
+                dur={`${0.35 + (i % 3) * 0.1}s`}
+                begin={`${i * 0.07}s`}
+                repeatCount="indefinite"
+              />
+              <animateMotion dur={`${0.28 + i * 0.05}s`} repeatCount="indefinite" path={edgePath} begin={`${i * 0.11}s`} />
+            </circle>
+          ))}
+        </>
+      )}
     </g>
   );
 }
@@ -274,7 +279,7 @@ const unmeasuredNodeIds = (s) => {
 // its ResizeObserver reports a size change. When it drops a node's measurement
 // right after that observer already reported the current size, nothing ever
 // fires again: the node stays `visibility: hidden` and its edges are never
-// drawn, while the DOM element itself has a perfectly good size. Seen live as
+// drawn, while the DOM element itself has a perfectly good size. Seen as
 // "canvas blank, only the 9Router chip comes back on a request" (the router's
 // badge changes its size; provider chips never change size). If nodes are
 // still unmeasured after a short grace period, measure them straight from the
@@ -291,7 +296,7 @@ function MeasurementGuard() {
 }
 
 // Place N nodes evenly along an ellipse around the router center.
-function buildLayout(providers, activeSet, lastSet, errorSet) {
+function buildLayout(providers, activeSet, errorSet, reduceMotion = false) {
   const nodeW = 180;
   const nodeH = 30;
   const routerW = 120;
@@ -324,17 +329,15 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
     initialHeight: routerH + 8,
   });
 
-  const edgeStyle = (active, last, error) => {
+  const edgeStyle = (active, error) => {
     if (error) return { stroke: "#ef4444", strokeWidth: 2.5, opacity: 0.9 };
     if (active) return { stroke: "#22d3ee", strokeWidth: 3.5, opacity: 1 };
-    if (last) return { stroke: "#f59e0b", strokeWidth: 2, opacity: 0.8 };
     return { stroke: "var(--color-border)", strokeWidth: 1, opacity: 0.6 };
   };
 
   providers.forEach((p, i) => {
     const config = getProviderConfig(p.provider);
     const active = activeSet.has(p.provider?.toLowerCase());
-    const last = !active && lastSet.has(p.provider?.toLowerCase());
     const error = !active && errorSet.has(p.provider?.toLowerCase());
     const nodeId = `provider-${p.provider}`;
     const data = {
@@ -380,69 +383,21 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
       target: nodeId,
       targetHandle,
       animated: false,
-      data: { active },
-      style: edgeStyle(active, last, error),
+      data: { active, reduceMotion },
+      style: edgeStyle(active, error),
     });
   });
 
   return { nodes, edges };
 }
 
-export default function ProviderTopology({ providers = [], activeRequests = [], lastProvider = "", errorProvider = "" }) {
-  // Serialize to stable string keys so useMemo only re-runs when values actually change
-  const activeKey = useMemo(
-    () => activeRequests.map((r) => r.provider?.toLowerCase()).filter(Boolean).sort().join(","),
-    [activeRequests]
-  );
-  const lastKey = lastProvider?.toLowerCase() || "";
-  const errorKey = errorProvider?.toLowerCase() || "";
-
-  const rawActiveSet = useMemo(() => new Set(activeKey ? activeKey.split(",") : []), [activeKey]);
-  const lastSet = useMemo(() => new Set(lastKey ? [lastKey] : []), [lastKey]);
-  const errorSet = useMemo(() => new Set(errorKey ? [errorKey] : []), [errorKey]);
-
-  // Track firstSeen per active provider; drop provider if running too long (BE stuck)
-  const firstSeenRef = useRef({});
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const seen = firstSeenRef.current;
-    const now = Date.now();
-    for (const p of rawActiveSet) {
-      if (!seen[p]) seen[p] = now;
-    }
-    for (const p of Object.keys(seen)) {
-      if (!rawActiveSet.has(p)) delete seen[p];
-    }
-  }, [rawActiveSet]);
-
-  useEffect(() => {
-    if (rawActiveSet.size === 0) return;
-    const id = setInterval(() => setTick((t) => t + 1), FE_ACTIVE_TICK_MS);
-    return () => clearInterval(id);
-  }, [rawActiveSet]);
-
-  // Recomputed every tick, but serialized so the Set (and thus every node
-  // object) is only rebuilt when the filtered active list actually changes —
-  // not once per second for as long as a request is in flight.
-  const activeFilteredKey = useMemo(() => {
-    const now = Date.now();
-    const filtered = [];
-    for (const p of rawActiveSet) {
-      const ts = firstSeenRef.current[p];
-      if (!ts || now - ts < FE_ACTIVE_TIMEOUT_MS) filtered.push(p);
-    }
-    return filtered.join(",");
-  }, [rawActiveSet, tick]);
-  const activeSet = useMemo(
-    () => new Set(activeFilteredKey ? activeFilteredKey.split(",") : []),
-    [activeFilteredKey]
-  );
-
-  const { nodes: layoutNodes, edges } = useMemo(
-    () => buildLayout(providers, activeSet, lastSet, errorSet),
-    [providers, activeSet, lastSet, errorSet]
-  );
+export default function ProviderTopology({ providers = [], activeProviders = [], errorProvider = "" }) {
+  const reduceMotion = usePrefersReducedMotion();
+  const { nodes: layoutNodes, edges } = useMemo(() => {
+    const activeSet = new Set(activeProviders.map((id) => id.toLowerCase()));
+    const errorSet = new Set(errorProvider ? [errorProvider.toLowerCase()] : []);
+    return buildLayout(providers, activeSet, errorSet, reduceMotion);
+  }, [providers, activeProviders, errorProvider, reduceMotion]);
 
   // Carry xyflow's own measurements across layout rebuilds. buildLayout returns
   // fresh node objects on every activity change; without `measured` on them,
@@ -517,7 +472,13 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
     };
 
     measure();
-    const ro = new ResizeObserver(measure);
+    // Re-fit on container resize, debounced so a drag-resize fits once.
+    let fitTimer;
+    const ro = new ResizeObserver(() => {
+      measure();
+      clearTimeout(fitTimer);
+      fitTimer = setTimeout(tryFit, 120);
+    });
     ro.observe(el);
 
     const onVisible = () => {
@@ -529,6 +490,7 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
+      clearTimeout(fitTimer);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -576,7 +538,6 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
       )}
       <div className="mt-2 flex flex-wrap items-center gap-3 px-1 text-[11px] text-text-muted">
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-gradient-to-r from-primary to-cyan-400" />Active</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-amber-500" />Last</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-red-500" />Error</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-border" />Idle</span>
       </div>
@@ -590,11 +551,6 @@ ProviderTopology.propTypes = {
     provider: PropTypes.string,
     name: PropTypes.string,
   })),
-  activeRequests: PropTypes.arrayOf(PropTypes.shape({
-    provider: PropTypes.string,
-    model: PropTypes.string,
-    account: PropTypes.string,
-  })),
-  lastProvider: PropTypes.string,
+  activeProviders: PropTypes.arrayOf(PropTypes.string),
   errorProvider: PropTypes.string,
 };
