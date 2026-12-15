@@ -1,6 +1,6 @@
 import { getModelAliases, getCustomModels, getProviderNodes } from "@/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
-import { AI_MODELS } from "@/shared/constants/config";
+import { AI_MODELS } from "@/shared/constants/models";
 import {
   getProviderAlias,
   ALIAS_TO_ID,
