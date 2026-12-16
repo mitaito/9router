@@ -6,7 +6,7 @@ import { Button, CapacityBadges } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import ModelLimits from "./ModelLimits";
 
-function CompatibleModelRow({ modelId, fullModel, caps, limits, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting }) {
+function CompatibleModelRow({ modelId, fullModel, caps, limits, copied, onCopy, onDeleteAlias, onEdit, onTest, testResult, isTesting }) {
   const testStatus = testResult ? (testResult.ok ? "ok" : "error") : null;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -68,6 +68,15 @@ function CompatibleModelRow({ modelId, fullModel, caps, limits, copied, onCopy, 
           <p role="status" className="mt-1 break-words text-xs text-red-500">{testResult.error}</p>
         )}
       </div>
+      {onEdit && (
+        <button
+          onClick={onEdit}
+          className="p-1 hover:bg-sidebar rounded text-text-muted hover:text-primary"
+          title="Edit model"
+        >
+          <span className="material-symbols-outlined text-sm">edit</span>
+        </button>
+      )}
       <button
         onClick={onDeleteAlias}
         className="p-1 hover:bg-red-50 rounded text-red-500"
@@ -79,7 +88,7 @@ function CompatibleModelRow({ modelId, fullModel, caps, limits, copied, onCopy, 
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, onTestPassed, connections, isAnthropic, getCaps, getLimits }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onEditCustomModel, onDeleteCustomModel, onTestPassed, connections, isAnthropic, getCaps, getLimits }) {
   const [newModel, setNewModel] = useState("");
   const [contextWindow, setContextWindow] = useState("");
   const [maxOutput, setMaxOutput] = useState("");
@@ -251,6 +260,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               copied={copied}
               onCopy={onCopy}
               onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
+              onEdit={source === "custom" ? () => onEditCustomModel(id) : undefined}
               onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
               testResult={modelTestResults[id]}
               isTesting={testingModelId === id}
@@ -271,6 +281,7 @@ CompatibleModelsSection.propTypes = {
   onCopy: PropTypes.func.isRequired,
   onDeleteAlias: PropTypes.func.isRequired,
   onAddCustomModel: PropTypes.func.isRequired,
+  onEditCustomModel: PropTypes.func.isRequired,
   onDeleteCustomModel: PropTypes.func.isRequired,
   onTestPassed: PropTypes.func,
   connections: PropTypes.arrayOf(PropTypes.shape({

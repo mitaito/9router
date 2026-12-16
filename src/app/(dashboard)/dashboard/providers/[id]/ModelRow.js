@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { CapacityBadges } from "@/shared/components";
 import ModelLimits from "./ModelLimits";
 
-export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onDisable, caps, limits, thinkingSuffix }) {
+export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onEdit, onTest, isTesting, onDisable, caps, limits, thinkingSuffix }) {
   const displayModel = thinkingSuffix ? `${fullModel}(${thinkingSuffix})` : fullModel;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -68,15 +68,28 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
             </span>
           </div>
           {isCustom ? (
-            <button
-              type="button"
-              aria-label={`Remove ${displayModel}`}
-              onClick={onDeleteAlias}
-              className="rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-              title="Remove custom model"
-            >
-              <span className="material-symbols-outlined text-base">close</span>
-            </button>
+            <>
+              {onEdit && (
+                <button
+                  type="button"
+                  aria-label={`Edit ${displayModel}`}
+                  onClick={onEdit}
+                  className="rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-sidebar hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                  title="Edit model capabilities & limits"
+                >
+                  <span className="material-symbols-outlined text-base">edit</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Remove ${displayModel}`}
+                onClick={onDeleteAlias}
+                className="rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                title="Remove custom model"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </>
           ) : onDisable ? (
             <button
               type="button"
@@ -106,6 +119,7 @@ ModelRow.propTypes = {
   isCustom: PropTypes.bool,
   isFree: PropTypes.bool,
   onDeleteAlias: PropTypes.func,
+  onEdit: PropTypes.func,
   onTest: PropTypes.func,
   isTesting: PropTypes.bool,
   onDisable: PropTypes.func,

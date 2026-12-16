@@ -4,13 +4,30 @@ import { useState, useEffect, useRef } from "react";
 import { Card, Button } from "@/shared/components";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config";
 
-const LOG_LEVEL_COLORS = {
-  LOG: "text-green-600 dark:text-green-400",
-  INFO: "text-blue-700 dark:text-blue-400",
-  WARN: "text-amber-700 dark:text-amber-400",
-  ERROR: "text-red-700 dark:text-red-400",
-  DEBUG: "text-purple-700 dark:text-purple-400",
+// NestJS ConsoleLogger palette: log=green, warn=yellow, error=red,
+// debug=magenta. Hues follow the VS Code terminal, with lightness tuned for
+// the panel, which stays gray in both themes (so no dark: variants here).
+const GREEN = "text-[#23D18B]";
+const YELLOW = "text-[#E5E510]";
+const RED = "text-[#F87171]";
+const MAGENTA = "text-[#D9A9EC]";
+const MUTED = "text-[#9CA3AF]";
+
+// Keyed by the console method that emitted the line (see consoleLogBuffer).
+const LEVEL_COLORS = {
+  log: GREEN,
+  info: GREEN,
+  warn: YELLOW,
+  error: RED,
+  debug: MAGENTA,
 };
+
+// The [Context] tag has one color whatever the level. Nest uses yellow, but that
+// reads as a warning here, so use a soft cyan (Nest's verbose hue, unused above).
+const CONTEXT_COLOR = "text-[#7FB4CA]";
+
+// "[12:34:56] " | symbols before the tag | "[CONTEXT]" | message
+const LINE_RE = /^(\[\d{1,2}:\d{2}:\d{2}\]\s*)?(?:([^\w[\]]*)(\[[A-Za-z][^\]\n]*\]))?([\s\S]*)$/;
 
 // Distance from the bottom (px) within which the view still counts as "at bottom".
 const AT_BOTTOM_THRESHOLD_PX = 24;
@@ -28,11 +45,16 @@ function hasSelection() {
   return Boolean(sel && !sel.isCollapsed);
 }
 
-function colorLine(line) {
-  const match = line.match(/\[(\w+)\]/g);
-  const levelTag = match ? match[1]?.replace(/\[|\]/g, "") : null;
-  const color = LOG_LEVEL_COLORS[levelTag] || "text-green-600 dark:text-green-400";
-  return <span className={color}>{line}</span>;
+function renderEntry({ line, level }) {
+  const [, time, symbol, context, message] = line.match(LINE_RE);
+  return (
+    <span className={LEVEL_COLORS[level] || LEVEL_COLORS.log}>
+      {time && <span className={MUTED}>{time}</span>}
+      {symbol}
+      {context && <span className={CONTEXT_COLOR}>{context}</span>}
+      {message}
+    </span>
+  );
 }
 
 export default function ConsoleLogClient() {
@@ -184,14 +206,14 @@ export default function ConsoleLogClient() {
         <div className="relative">
           <div
             ref={logRef}
-            role="log" aria-live="off" className="bg-surface-2 rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
+            role="log" aria-live="off" className="bg-[#38383A] rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
           >
             {logs.length === 0 ? (
-              <span className="text-text-muted">No console logs yet.</span>
+              <span className={MUTED}>No console logs yet.</span>
             ) : (
               <div className="space-y-0.5">
-                {logs.map((line, i) => (
-                  <div key={i}>{colorLine(line)}</div>
+                {logs.map((entry, i) => (
+                  <div key={i}>{renderEntry(entry)}</div>
                 ))}
               </div>
             )}
@@ -200,7 +222,7 @@ export default function ConsoleLogClient() {
             <button
               type="button"
               onClick={jumpToBottom}
-              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-surface border border-border px-2.5 py-1 text-[11px] font-medium text-text-main shadow-sm transition-colors hover:bg-surface-2"
+              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-neutral-700 border border-white/15 px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-neutral-600"
             >
               <span aria-hidden="true" className="material-symbols-outlined text-[14px]">arrow_downward</span>
               New logs

@@ -67,6 +67,27 @@ export async function addCustomModel({ providerAlias, id, type = "llm", name, ca
   return added;
 }
 
+// Full replace of the editable fields (unlike addCustomModel's merge): a cleared
+// capability or limit must actually disappear, or the dashboard could never
+// turn vision back off once it was ticked. Identity (providerAlias/id/type) and
+// the key stay fixed, so this never creates a new row.
+export async function updateCustomModel({ providerAlias, id, type = "llm", name, caps }) {
+  const k = customKey(providerAlias, id, type);
+  const db = await getAdapter();
+  let updated = false;
+  db.transaction(() => {
+    const row = db.get(`SELECT value FROM kv WHERE scope = 'customModels' AND key = ?`, [k]);
+    if (!row) return;
+    const prev = parseJson(row.value) || {};
+    const next = { ...prev, name: name || prev.name || id };
+    if (caps && Object.keys(caps).length) next.caps = caps;
+    else delete next.caps;
+    db.run(`UPDATE kv SET value = ? WHERE scope = 'customModels' AND key = ?`, [stringifyJson(next), k]);
+    updated = true;
+  });
+  return updated;
+}
+
 export async function deleteCustomModel({ providerAlias, id, type = "llm" }) {
   await customKv.remove(customKey(providerAlias, id, type));
 }
