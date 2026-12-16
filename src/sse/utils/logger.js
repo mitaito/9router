@@ -69,7 +69,7 @@ function formatData(data) {
 export function debug(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.DEBUG) {
     const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] 🔍 [${tag}] ${message}${dataStr}`);
+    console.debug(`[${formatTime()}] 🔍 [${tag}] ${message}${dataStr}`);
   }
 }
 

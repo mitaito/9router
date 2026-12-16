@@ -4,26 +4,30 @@ import { useState, useEffect, useRef } from "react";
 import { Card, Button } from "@/shared/components";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config";
 
-// The console panel is always dark (regardless of the dashboard theme), so
-// colors are fixed to a vivid dark-terminal palette (mirrors NestJS Logger:
-// log=green, error=red, warn=yellow, debug=magenta, verbose=cyan).
-const LOG_LEVEL_COLORS = {
-  LOG: "text-green-400",
-  INFO: "text-cyan-400",
-  WARN: "text-yellow-400",
-  ERROR: "text-red-400",
-  DEBUG: "text-fuchsia-400",
+// NestJS ConsoleLogger palette: log=green, warn=yellow, error=red,
+// debug=magenta. Hues follow the VS Code terminal, with lightness tuned for
+// the panel, which stays gray in both themes (so no dark: variants here).
+const GREEN = "text-[#23D18B]";
+const YELLOW = "text-[#E5E510]";
+const RED = "text-[#F87171]";
+const MAGENTA = "text-[#D9A9EC]";
+const MUTED = "text-[#9CA3AF]";
+
+// Keyed by the console method that emitted the line (see consoleLogBuffer).
+const LEVEL_COLORS = {
+  log: GREEN,
+  info: GREEN,
+  warn: YELLOW,
+  error: RED,
+  debug: MAGENTA,
 };
 
-// The buffer tags each entry with the console method that produced it; older
-// plain-string entries only carry a [TAG] token, so keep that as a fallback.
-const LEVEL_BY_CONSOLE_METHOD = {
-  log: "LOG",
-  info: "INFO",
-  warn: "WARN",
-  error: "ERROR",
-  debug: "DEBUG",
-};
+// The [Context] tag has one color whatever the level. Nest uses yellow, but that
+// reads as a warning here, so use a soft cyan (Nest's verbose hue, unused above).
+const CONTEXT_COLOR = "text-[#7FB4CA]";
+
+// "[12:34:56] " | symbols before the tag | "[CONTEXT]" | message
+const LINE_RE = /^(\[\d{1,2}:\d{2}:\d{2}\]\s*)?(?:([^\w[\]]*)(\[[A-Za-z][^\]\n]*\]))?([\s\S]*)$/;
 
 // Distance from the bottom (px) within which the view still counts as "at bottom".
 const AT_BOTTOM_THRESHOLD_PX = 24;
@@ -41,24 +45,16 @@ function hasSelection() {
   return Boolean(sel && !sel.isCollapsed);
 }
 
-// Entries arrive as { line, level } from consoleLogBuffer; plain strings from
-// an older buffer still work via the [TAG] fallback.
-function normalizeEntry(entry) {
-  if (entry && typeof entry === "object" && typeof entry.line === "string") {
-    return {
-      line: entry.line,
-      level: LEVEL_BY_CONSOLE_METHOD[entry.level] || null,
-    };
-  }
-  return { line: String(entry ?? ""), level: null };
-}
-
-function colorLine(entry) {
-  const { line, level } = normalizeEntry(entry);
-  const tagMatch = line.match(/\[(\w+)\]/g);
-  const tagLevel = level || (tagMatch ? tagMatch[1]?.replace(/\[|\]/g, "") : null);
-  const color = LOG_LEVEL_COLORS[tagLevel] || LOG_LEVEL_COLORS.LOG;
-  return <span className={color}>{line}</span>;
+function renderEntry({ line, level }) {
+  const [, time, symbol, context, message] = line.match(LINE_RE);
+  return (
+    <span className={LEVEL_COLORS[level] || LEVEL_COLORS.log}>
+      {time && <span className={MUTED}>{time}</span>}
+      {symbol}
+      {context && <span className={CONTEXT_COLOR}>{context}</span>}
+      {message}
+    </span>
+  );
 }
 
 export default function ConsoleLogClient() {
@@ -210,14 +206,14 @@ export default function ConsoleLogClient() {
         <div className="relative">
           <div
             ref={logRef}
-            role="log" aria-live="off" className="bg-[#262626] rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
+            role="log" aria-live="off" className="bg-[#38383A] rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
           >
             {logs.length === 0 ? (
-              <span className="text-white/50">No console logs yet.</span>
+              <span className={MUTED}>No console logs yet.</span>
             ) : (
               <div className="space-y-0.5">
-                {logs.map((line, i) => (
-                  <div key={i}>{colorLine(line)}</div>
+                {logs.map((entry, i) => (
+                  <div key={i}>{renderEntry(entry)}</div>
                 ))}
               </div>
             )}

@@ -63,8 +63,7 @@ function formatArg(arg) {
 }
 
 // Each entry is { line, level } so the dashboard can color by the console
-// method that emitted it. Legacy plain strings (from an older code path or a
-// stale global) still read fine; the client falls back to tag detection.
+// method that emitted it.
 function appendLine(line, level) {
   const entry = { line, level };
   state.logs.push(entry);
