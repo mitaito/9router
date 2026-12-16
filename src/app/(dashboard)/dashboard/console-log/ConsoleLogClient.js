@@ -4,12 +4,25 @@ import { useState, useEffect, useRef } from "react";
 import { Card, Button } from "@/shared/components";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config";
 
+// The console panel is always dark (regardless of the dashboard theme), so
+// colors are fixed to a vivid dark-terminal palette (mirrors NestJS Logger:
+// log=green, error=red, warn=yellow, debug=magenta, verbose=cyan).
 const LOG_LEVEL_COLORS = {
-  LOG: "text-green-600 dark:text-green-400",
-  INFO: "text-blue-700 dark:text-blue-400",
-  WARN: "text-amber-700 dark:text-amber-400",
-  ERROR: "text-red-700 dark:text-red-400",
-  DEBUG: "text-purple-700 dark:text-purple-400",
+  LOG: "text-green-400",
+  INFO: "text-cyan-400",
+  WARN: "text-yellow-400",
+  ERROR: "text-red-400",
+  DEBUG: "text-fuchsia-400",
+};
+
+// The buffer tags each entry with the console method that produced it; older
+// plain-string entries only carry a [TAG] token, so keep that as a fallback.
+const LEVEL_BY_CONSOLE_METHOD = {
+  log: "LOG",
+  info: "INFO",
+  warn: "WARN",
+  error: "ERROR",
+  debug: "DEBUG",
 };
 
 // Distance from the bottom (px) within which the view still counts as "at bottom".
@@ -28,10 +41,23 @@ function hasSelection() {
   return Boolean(sel && !sel.isCollapsed);
 }
 
-function colorLine(line) {
-  const match = line.match(/\[(\w+)\]/g);
-  const levelTag = match ? match[1]?.replace(/\[|\]/g, "") : null;
-  const color = LOG_LEVEL_COLORS[levelTag] || "text-green-600 dark:text-green-400";
+// Entries arrive as { line, level } from consoleLogBuffer; plain strings from
+// an older buffer still work via the [TAG] fallback.
+function normalizeEntry(entry) {
+  if (entry && typeof entry === "object" && typeof entry.line === "string") {
+    return {
+      line: entry.line,
+      level: LEVEL_BY_CONSOLE_METHOD[entry.level] || null,
+    };
+  }
+  return { line: String(entry ?? ""), level: null };
+}
+
+function colorLine(entry) {
+  const { line, level } = normalizeEntry(entry);
+  const tagMatch = line.match(/\[(\w+)\]/g);
+  const tagLevel = level || (tagMatch ? tagMatch[1]?.replace(/\[|\]/g, "") : null);
+  const color = LOG_LEVEL_COLORS[tagLevel] || LOG_LEVEL_COLORS.LOG;
   return <span className={color}>{line}</span>;
 }
 
@@ -184,10 +210,10 @@ export default function ConsoleLogClient() {
         <div className="relative">
           <div
             ref={logRef}
-            role="log" aria-live="off" className="bg-surface-2 rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
+            role="log" aria-live="off" className="bg-[#262626] rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto select-text"
           >
             {logs.length === 0 ? (
-              <span className="text-text-muted">No console logs yet.</span>
+              <span className="text-white/50">No console logs yet.</span>
             ) : (
               <div className="space-y-0.5">
                 {logs.map((line, i) => (
@@ -200,7 +226,7 @@ export default function ConsoleLogClient() {
             <button
               type="button"
               onClick={jumpToBottom}
-              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-surface border border-border px-2.5 py-1 text-[11px] font-medium text-text-main shadow-sm transition-colors hover:bg-surface-2"
+              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-neutral-700 border border-white/15 px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-neutral-600"
             >
               <span aria-hidden="true" className="material-symbols-outlined text-[14px]">arrow_downward</span>
               New logs
