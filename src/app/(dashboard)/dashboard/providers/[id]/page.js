@@ -21,6 +21,7 @@ import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
 import EditCompatibleNodeModal from "./EditCompatibleNodeModal";
 import AddCustomModelModal from "./AddCustomModelModal";
+import EditCustomModelModal from "./EditCustomModelModal";
 import BulkImportCodexModal from "./BulkImportCodexModal";
 import BulkImportGrokCliModal from "./BulkImportGrokCliModal";
 import CustomConfigCard from "./CustomConfigCard";
@@ -77,6 +78,7 @@ export default function ProviderDetailPage() {
   const [modelsTestError, setModelsTestError] = useState("");
   const [testingModelIds, setTestingModelIds] = useState(() => new Set());
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
+  const [editingCustomModel, setEditingCustomModel] = useState(null);
   const [selectedConnectionIds, setSelectedConnectionIds] = useState([]);
   const [bulkProxyPoolId, setBulkProxyPoolId] = useState("__none__");
   const [bulkUpdatingProxy, setBulkUpdatingProxy] = useState(false);
@@ -595,6 +597,27 @@ export default function ProviderDetailPage() {
       }
     } catch (error) {
       console.log("Error adding custom model:", error);
+    }
+  };
+
+  // Full replace of a custom model's caps/limits (PUT), unlike the add path's merge.
+  const handleUpdateCustomModel = async (modelId, caps, type = "llm", providerAliasOverride = providerStorageAlias) => {
+    try {
+      const res = await fetch("/api/models/custom", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, caps }),
+      });
+      if (res.ok) {
+        setEditingCustomModel(null);
+        await fetchCustomModels();
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+      } else {
+        const data = await res.json();
+        alert(data.error || "Failed to update custom model");
+      }
+    } catch (error) {
+      console.log("Error updating custom model:", error);
     }
   };
 
@@ -1221,6 +1244,10 @@ export default function ProviderDetailPage() {
           onSetAlias={handleSetAlias}
           onDeleteAlias={handleDeleteAlias}
           onAddCustomModel={(modelId, caps) => handleAddCustomModel(modelId, "llm", providerStorageAlias, caps)}
+          onEditCustomModel={(modelId) => {
+            const row = customModels.find((entry) => entry.providerAlias === providerStorageAlias && entry.id === modelId && (entry.kind || entry.type || "llm") === "llm");
+            setEditingCustomModel(row || { id: modelId, providerAlias: providerStorageAlias, caps: {} });
+          }}
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           onTestPassed={fetchConnections}
           connections={connections}
@@ -1271,6 +1298,7 @@ export default function ProviderDetailPage() {
             isTesting={testingModelIds.has(model.id)}
             isCustom
             isFree={false}
+            onEdit={() => setEditingCustomModel(model)}
             caps={{ ...getCaps(`${providerStorageAlias}/${model.id}`), ...model.caps }}
             limits={getLimits(`${providerStorageAlias}/${model.id}`)}
             thinkingSuffix={resolveThinkingSuffix(model.id)}
@@ -2012,6 +2040,13 @@ export default function ProviderDetailPage() {
           onClose={() => setShowAddCustomModel(false)}
         />
       )}
+
+      <EditCustomModelModal
+        isOpen={!!editingCustomModel}
+        model={editingCustomModel}
+        onSave={(modelId, caps) => handleUpdateCustomModel(modelId, caps)}
+        onClose={() => setEditingCustomModel(null)}
+      />
 
       {providerId === "codex" && (
         <BulkImportCodexModal

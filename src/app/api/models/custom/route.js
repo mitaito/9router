@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCustomModels, addCustomModel, deleteCustomModel } from "@/models";
+import { getCustomModels, addCustomModel, updateCustomModel, deleteCustomModel } from "@/models";
 import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
 import { validateModelLimits } from "@/shared/utils/modelTokenLimits";
 
@@ -72,6 +72,37 @@ export async function POST(request) {
   } catch (error) {
     console.log("Error adding custom model:", error);
     return NextResponse.json({ error: "Failed to add custom model" }, { status: 500 });
+  }
+}
+
+// PUT /api/models/custom - Edit a custom model (replaces caps/limits, unlike POST's merge)
+export async function PUT(request) {
+  try {
+    const body = await request.json();
+    const { providerAlias, id, type, name, caps } = body;
+    if (!providerAlias || !id) {
+      return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
+    }
+    const cleanCaps = sanitizeCaps(caps);
+    const { limits, errors } = validateModelLimits(body);
+    if (errors.length) {
+      return NextResponse.json({ error: errors.join("; ") }, { status: 400 });
+    }
+    const storedCaps = { ...(cleanCaps || {}), ...limits };
+    const updated = await updateCustomModel({
+      providerAlias,
+      id,
+      type: type || "llm",
+      name,
+      caps: storedCaps,
+    });
+    if (!updated) {
+      return NextResponse.json({ error: "Custom model not found" }, { status: 404 });
+    }
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.log("Error updating custom model:", error);
+    return NextResponse.json({ error: "Failed to update custom model" }, { status: 500 });
   }
 }
 
