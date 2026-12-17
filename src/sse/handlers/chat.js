@@ -22,7 +22,8 @@ import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "o
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
-import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
+import { detectFormatByEndpoint, FORMATS } from "open-sse/translator/formats.js";
+import { withSseKeepalive } from "open-sse/utils/sseKeepalive.js";
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
@@ -58,6 +59,31 @@ export async function handleChat(request, clientRawRequest = null) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
   }
 
+  const work = routeChat(request, body, clientRawRequest);
+  const clientFormat = getKeepaliveClientFormat(request, body);
+  if (!clientFormat) return work;
+  return withSseKeepalive(work, {
+    clientFormat,
+    onCommit: () => log.info("CHAT", `Upstream still pending for ${body.model}: sent SSE headers early, keeping the stream alive`),
+  });
+}
+
+// Streaming requests on the plain SSE endpoints get proxy keepalive. Routes that
+// re-encode the result (Ollama NDJSON, Gemini) or answer in JSON are left as is.
+const KEEPALIVE_ENDPOINTS = [
+  [/\/v1\/messages\/?$/, FORMATS.CLAUDE],
+  [/\/v1\/chat\/completions\/?$/, FORMATS.OPENAI],
+  [/\/v1\/responses\/?$/, FORMATS.OPENAI_RESPONSES],
+];
+
+function getKeepaliveClientFormat(request, body) {
+  if (body?.stream !== true || !request?.url) return null;
+  let pathname;
+  try { pathname = new URL(request.url).pathname; } catch { return null; }
+  return KEEPALIVE_ENDPOINTS.find(([re]) => re.test(pathname))?.[1] || null;
+}
+
+async function routeChat(request, body, clientRawRequest) {
   // Build clientRawRequest for logging (if not provided)
   if (!clientRawRequest) {
     const url = new URL(request.url);

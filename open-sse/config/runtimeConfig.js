@@ -63,6 +63,23 @@ export const STREAM_FIRST_CHUNK_TIMEOUT_MS = envMs("STREAM_FIRST_CHUNK_TIMEOUT_M
 // Env: EMPTY_PEEK_DEADLINE_MS.
 export const EMPTY_PEEK_DEADLINE_MS = envMs("EMPTY_PEEK_DEADLINE_MS", 45 * 1000);
 
+// Parse a non-negative integer env override; 0 is kept (used as "disabled").
+function envMsOrZero(name, def) {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return def;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : def;
+}
+
+// Client-facing SSE keepalive. Reverse proxies (Cloudflare 524 after ~120s, nginx
+// proxy_read_timeout 60s) drop a response that sends no byte for too long.
+// SSE_EARLY_COMMIT_MS: a stream request still waiting on upstream after this long
+// gets its 200 + SSE headers sent early (later errors become an in-stream error
+// event). SSE_KEEPALIVE_INTERVAL_MS: idle gap after which a `: keepalive` comment is
+// written. 0 disables each.
+export const SSE_EARLY_COMMIT_MS = envMsOrZero("SSE_EARLY_COMMIT_MS", 30 * 1000);
+export const SSE_KEEPALIVE_INTERVAL_MS = envMsOrZero("SSE_KEEPALIVE_INTERVAL_MS", 15 * 1000);
+
 // Fetch connect timeout: abort if upstream doesn't return response headers within this duration
 export const FETCH_CONNECT_TIMEOUT_MS = envMs("FETCH_CONNECT_TIMEOUT_MS", 60 * 1000);
 
