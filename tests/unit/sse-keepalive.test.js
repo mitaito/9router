@@ -6,6 +6,7 @@ import {
   withSseKeepalive,
   withIdleKeepalive,
   endsAtEventBoundary,
+  appendTail,
   buildCommittedErrorBytes,
 } from "../../open-sse/utils/sseKeepalive.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
@@ -39,6 +40,16 @@ describe("endsAtEventBoundary", () => {
     expect(endsAtEventBoundary(enc.encode("event: content_block_delta\n"))).toBe(false);
     expect(endsAtEventBoundary(enc.encode("data: {\"a\""))).toBe(false);
     expect(endsAtEventBoundary(new Uint8Array())).toBe(false);
+  });
+
+  it("tracks the tail across chunks", () => {
+    let tail = new Uint8Array();
+    tail = appendTail(tail, enc.encode("data: {}\n"));
+    expect(endsAtEventBoundary(tail)).toBe(false);
+    tail = appendTail(tail, enc.encode("\n"));
+    expect(endsAtEventBoundary(tail)).toBe(true);
+    tail = appendTail(tail, enc.encode("event: x\n"));
+    expect(endsAtEventBoundary(tail)).toBe(false);
   });
 });
 
@@ -115,6 +126,14 @@ describe("withIdleKeepalive", () => {
     expect(text.startsWith("data: a\n\n")).toBe(true);
     expect(text).toContain(KEEPALIVE);
     expect(text.endsWith("data: b\n\n")).toBe(true);
+    expect(text.replaceAll(KEEPALIVE, "")).toBe("data: a\n\ndata: b\n\n");
+  });
+
+  it("finds the boundary when an event's closing newline is its own chunk", async () => {
+    // Passthrough enqueues "data: ...\n" then "\n" separately.
+    const res = withIdleKeepalive(sseResponse([[0, "data: a\n"], [0, "\n"], [200, "data: b\n"], [0, "\n"]]), 40);
+    const text = await res.text();
+    expect(text).toContain(KEEPALIVE);
     expect(text.replaceAll(KEEPALIVE, "")).toBe("data: a\n\ndata: b\n\n");
   });
 

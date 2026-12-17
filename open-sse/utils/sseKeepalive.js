@@ -23,12 +23,26 @@ export function isSseResponse(response) {
   return (response?.headers?.get?.("content-type") || "").toLowerCase().includes("text/event-stream");
 }
 
-// True when the chunk ends a complete SSE event ("\n\n" or "\r\n\r\n").
+const toBytes = (chunk) => (typeof chunk === "string" ? encoder.encode(chunk) : chunk);
+
+// True when the bytes end a complete SSE event ("\n\n" or "\r\n\r\n").
 export function endsAtEventBoundary(chunk) {
-  const bytes = typeof chunk === "string" ? encoder.encode(chunk) : chunk;
+  const bytes = toBytes(chunk);
   const n = bytes?.length || 0;
   if (n < 2 || bytes[n - 1] !== 10) return false;
   return bytes[n - 2] === 10 || (n >= 4 && bytes[n - 2] === 13 && bytes[n - 3] === 10 && bytes[n - 4] === 13);
+}
+
+// Last <=4 output bytes across chunks: passthrough emits an event's closing
+// "\n" as its own 1-byte chunk, so a per-chunk check never sees a boundary.
+export function appendTail(tail, chunk) {
+  const bytes = toBytes(chunk);
+  if (!bytes?.length) return tail;
+  if (bytes.length >= 4) return bytes.slice(-4);
+  const merged = new Uint8Array(tail.length + bytes.length);
+  merged.set(tail);
+  merged.set(bytes, tail.length);
+  return merged.slice(-4);
 }
 
 // Terminal error frame in the client's wire format, for after 200 was committed.
@@ -77,7 +91,8 @@ export function createKeepaliveStream(source, { intervalMs, sendInitial = false 
   let timer = null;
   let closed = false;
   let lastWriteAt = Date.now();
-  let atBoundary = true;
+  // Nothing written yet counts as a boundary.
+  let tail = encoder.encode("\n\n");
 
   const stop = () => {
     closed = true;
@@ -89,7 +104,7 @@ export function createKeepaliveStream(source, { intervalMs, sendInitial = false 
       if (sendInitial) controller.enqueue(KEEPALIVE_BYTES);
       if (intervalMs > 0) {
         timer = setInterval(() => {
-          if (closed || !atBoundary || Date.now() - lastWriteAt < intervalMs) return;
+          if (closed || !endsAtEventBoundary(tail) || Date.now() - lastWriteAt < intervalMs) return;
           try {
             controller.enqueue(KEEPALIVE_BYTES);
             lastWriteAt = Date.now();
@@ -121,7 +136,7 @@ export function createKeepaliveStream(source, { intervalMs, sendInitial = false 
         }
         controller.enqueue(value);
         lastWriteAt = Date.now();
-        atBoundary = endsAtEventBoundary(value);
+        tail = appendTail(tail, value);
       } catch (error) {
         stop();
         try { controller.error(error); } catch { /* already closed */ }
