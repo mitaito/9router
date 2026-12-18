@@ -1,5 +1,8 @@
 // Re-export from open-sse with localDb integration
 import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections } from "@/lib/localDb";
+import { getDisabledModels } from "@/lib/disabledModelsDb";
+import { getProviderAlias } from "@/shared/constants/providers";
+import { PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { parseModel as parseModelCore, resolveModelAliasFromMap, getModelInfoCore } from "open-sse/services/model.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 
@@ -91,6 +94,50 @@ export async function getComboModels(modelStr) {
     return combo.models;
   }
   return null;
+}
+
+// The dashboard stores disabled models per provider id (compatible nodes) or per
+// provider alias, so a model matches under any of the names its provider goes by.
+function isDisabledIn(disabledByProvider, modelStr, { provider, model }) {
+  if (!provider || !model) return false;
+  const names = new Set([
+    provider,
+    PROVIDER_ID_TO_ALIAS[provider],
+    getProviderAlias(provider),
+    parseModel(modelStr).providerAlias,
+  ]);
+  for (const name of names) {
+    if (name && disabledByProvider[name]?.includes(model)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the user disabled this model on the provider page.
+ * @param {string} modelStr - the model as requested
+ * @param {{provider: string, model: string}} modelInfo - its resolution by getModelInfo
+ */
+export async function isModelDisabled(modelStr, modelInfo) {
+  const disabledByProvider = await getDisabledModels();
+  if (!Object.keys(disabledByProvider).length) return false;
+  return isDisabledIn(disabledByProvider, modelStr, modelInfo);
+}
+
+/**
+ * Members of a combo that the user disabled on the provider page. Nested combo
+ * names are never reported here: their own members are checked when they expand.
+ * @returns {Promise<Set<string>>}
+ */
+export async function getDisabledComboMembers(models) {
+  const disabledByProvider = await getDisabledModels();
+  const disabled = new Set();
+  if (!Object.keys(disabledByProvider).length) return disabled;
+
+  for (const member of models) {
+    if (typeof member !== "string" || !member.includes("/")) continue;
+    if (isDisabledIn(disabledByProvider, member, await getModelInfo(member))) disabled.add(member);
+  }
+  return disabled;
 }
 
 // A bare `claude-*` id infers provider "anthropic" (API key). When no anthropic
