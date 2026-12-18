@@ -122,6 +122,15 @@ export function reorderByCapabilities(models, required) {
  */
 const comboRotationState = new Map();
 
+// Responses a member produced without sending anything upstream (every account locked,
+// every member of a nested combo disabled). Nothing upstream is waiting to recover.
+const answeredLocally = new WeakSet();
+
+export function markAnsweredLocally(response) {
+  if (response) answeredLocally.add(response);
+  return response;
+}
+
 // Trailing run of items after the last assistant/model turn = the current user
 // turn. It may span several messages (e.g. text + image split across blocks),
 // so we return all of them. History media (older turns) must not pin the combo
@@ -638,8 +647,9 @@ export async function handleComboChat({
       // For transient errors (503/502/504), wait for cooldown before falling through
       // so a briefly-overloaded provider gets a chance to recover rather than being
       // skipped immediately (fixes: combo falls through on transient 503). Skip the
-      // wait on the last candidate since there is no next model to try.
-      if (i < rotatedModels.length - 1 &&
+      // wait on the last candidate since there is no next model to try, and when the
+      // member answered locally: nothing was sent upstream, so there is nothing to wait for.
+      if (i < rotatedModels.length - 1 && !answeredLocally.has(result) &&
           cooldownMs && cooldownMs > 0 && cooldownMs <= 5000 &&
           (result.status === 503 || result.status === 502 || result.status === 504)) {
         log.info("COMBO", `Model ${modelStr} transient ${result.status}, waiting ${cooldownMs}ms before next`);

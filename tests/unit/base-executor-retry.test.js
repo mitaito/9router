@@ -145,3 +145,47 @@ describe("BaseExecutor.execute — computeRetryDelay hook veto", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("BaseExecutor.execute — response headers timeout", () => {
+  const hangUntilAborted = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+  });
+
+  it("never retries a header timeout in place, even with a 502 retry budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const ex = makeExec({ baseUrl: "https://x/api", timeoutMs: 1000, retry: { 502: { attempts: 3, delayMs: 0 } } });
+      // A second call would be a retry; leave it unscripted so it fails loudly.
+      fetchMock.mockImplementationOnce(hangUntilAborted);
+      const result = expect(ex.execute({ model: "m", body: {}, stream: false, credentials: creds }))
+        .rejects.toThrow("Upstream did not send response headers within 1000 ms");
+      await vi.advanceTimersByTimeAsync(10000);
+      await result;
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a provider's own 502 budget for other network errors", async () => {
+    const ex = makeExec({ baseUrl: "https://x/api", retry: { 502: { attempts: 3, delayMs: 0 } } });
+    fetchMock
+      .mockImplementationOnce(async () => { throw new Error("ECONNRESET"); })
+      .mockImplementationOnce(async () => { throw new Error("ECONNRESET"); })
+      .mockImplementationOnce(async () => { throw new Error("ECONNRESET"); })
+      .mockResolvedValueOnce(res(200));
+    const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds });
+    expect(out.response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("DEFAULT_RETRY_CONFIG", () => {
+  it("does not retry a failed request in place by default", async () => {
+    const ex = makeExec({ baseUrl: "https://x/api" });
+    fetchMock.mockResolvedValueOnce(res(503));
+    const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds });
+    expect(out.response.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

@@ -113,8 +113,10 @@ export class BaseExecutor {
 
     // Schedule retry via retryConfig[statusKey]. Returns true when caller should `urlIndex--; continue`
     // response (optional) lets a subclass hook compute a dynamic delay (e.g. antigravity Retry-After).
-    const tryRetry = async (urlIndex, statusKey, reason, response = null) => {
-      const { attempts, delayMs } = resolveRetryEntry(retryConfig[statusKey]);
+    const tryRetry = async (urlIndex, statusKey, reason, response = null, maxAttempts = Infinity) => {
+      const entry = resolveRetryEntry(retryConfig[statusKey]);
+      const attempts = Math.min(entry.attempts, maxAttempts);
+      const { delayMs } = entry;
       if (attempts <= 0 || retryAttemptsByUrl[urlIndex] >= attempts) return false;
       // Hook: subclass may derive delay from the response (headers/body). null → skip retry, use fallback.
       let waitMs = delayMs;
@@ -212,7 +214,10 @@ export class BaseExecutor {
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.
-        if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`)) {
+        // A header timeout already cost the full timeout on an upstream that is slow, not
+        // gone: never repeat it here, so the next account or combo member gets the request.
+        const maxAttempts = isConnectTimeout ? 0 : Infinity;
+        if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`, null, maxAttempts)) {
           forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;

@@ -10,7 +10,7 @@ import {
 import { isModelTest } from "../services/modelTest.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
-import { getModelInfo, getComboModels } from "../services/model.js";
+import { getModelInfo, getComboModels, getDisabledComboMembers, isModelDisabled } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
@@ -18,7 +18,7 @@ import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
-import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
+import { handleComboChat, handleFusionChat, detectRequiredCapabilities, markAnsweredLocally } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
@@ -43,6 +43,28 @@ function getClaudeCompactModel({ headers, endpoint }, body) {
   const requestClass = headers["x-claude-code-request-class"];
   if (requestClass && requestClass !== "compaction") return null;
   return model.trim();
+}
+
+/**
+ * Drop the combo members the user disabled on the provider page, so the combo never
+ * sends them upstream. Returns null when that leaves the combo with no member.
+ */
+async function withoutDisabledMembers(models, comboName) {
+  const disabled = await getDisabledComboMembers(models);
+  if (disabled.size === 0) return models;
+  const enabled = models.filter((m) => !disabled.has(m));
+  log.info("COMBO", `"${comboName}" skipping disabled model(s): ${[...disabled].join(", ")}`);
+  return enabled.length > 0 ? enabled : null;
+}
+
+function disabledModelResponse(modelStr, { provider, model }) {
+  log.warn("CHAT", `Model ${provider}/${model} is disabled`);
+  return markAnsweredLocally(errorResponse(HTTP_STATUS.NOT_FOUND, `Model ${modelStr} is disabled`));
+}
+
+function allMembersDisabledResponse(comboName) {
+  log.warn("COMBO", `"${comboName}" has no enabled model`);
+  return markAnsweredLocally(errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, `All models in combo "${comboName}" are disabled`));
 }
 
 /**
@@ -162,8 +184,10 @@ async function routeChat(request, body, clientRawRequest) {
   const requiredCapabilities = detectRequiredCapabilities(body);
 
   // Check if model is a combo (has multiple models with fallback)
-  const comboModels = await getComboModels(modelStr);
-  if (comboModels) {
+  const allComboModels = await getComboModels(modelStr);
+  if (allComboModels) {
+    const comboModels = await withoutDisabledMembers(allComboModels, modelStr);
+    if (!comboModels) return allMembersDisabledResponse(modelStr);
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
@@ -220,6 +244,10 @@ async function routeChat(request, body, clientRawRequest) {
     });
   }
 
+  // Refused before the capacity adapter, which would otherwise serve it with another model.
+  const directInfo = await getModelInfo(modelStr);
+  if (directInfo.provider && await isModelDisabled(modelStr, directInfo)) return disabledModelResponse(modelStr, directInfo);
+
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
   const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
@@ -250,8 +278,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
-    const comboModels = await getComboModels(modelStr);
-    if (comboModels) {
+    const allComboModels = await getComboModels(modelStr);
+    if (allComboModels) {
+      const comboModels = await withoutDisabledMembers(allComboModels, modelStr);
+      if (!comboModels) return allMembersDisabledResponse(modelStr);
       const chatSettings = await getSettings();
       // Check for combo-specific strategy first, fallback to global
       const comboStrategies = chatSettings.comboStrategies || {};
@@ -320,6 +350,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   const { provider, model } = modelInfo;
 
+  // A model disabled on the provider page is refused however it is reached: called by
+  // name, through an alias, or added by the capacity adapter. Nothing goes upstream.
+  if (await isModelDisabled(modelStr, modelInfo)) return disabledModelResponse(modelStr, modelInfo);
+
   // Routing shown in the unified "▶" line (client model → provider/model)
 
   // Extract userAgent from request
@@ -345,11 +379,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
           ? HTTP_STATUS.RATE_LIMITED
           : HTTP_STATUS.SERVICE_UNAVAILABLE;
         log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
-        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
+        const response = unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
+        // Every account was already locked: this request sent nothing upstream.
+        return excludeConnectionIds.size === 0 ? markAnsweredLocally(response) : response;
       }
       if (excludeConnectionIds.size === 0) {
         log.warn("AUTH", `No active credentials for provider: ${provider}`);
-        return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
+        return markAnsweredLocally(errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`));
       }
       log.warn("CHAT", "No more accounts available", { provider });
       return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders);

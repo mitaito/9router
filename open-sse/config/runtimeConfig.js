@@ -154,11 +154,14 @@ export const RETRY_CONFIG = {
 
 // Default retry config by status code: { attempts, delayMs }
 // Backward compat: if value is a number, treated as attempts with RETRY_CONFIG.delayMs
+// No in-place retry by default: a failed request moves straight to the next account
+// or combo member, which has a better chance than the one that just failed. A dead
+// keep-alive socket is replayed by proxyFetch itself, before any upstream answer.
 export const DEFAULT_RETRY_CONFIG = {
   429: { attempts: 0, delayMs: 0 },
-  502: { attempts: 3, delayMs: 3000 },
-  503: { attempts: 3, delayMs: 2000 },
-  504: { attempts: 2, delayMs: 3000 }
+  502: { attempts: 0, delayMs: 0 },
+  503: { attempts: 0, delayMs: 0 },
+  504: { attempts: 0, delayMs: 0 }
 };
 
 // Normalize a retry entry to { attempts, delayMs }
