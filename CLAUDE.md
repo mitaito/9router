@@ -82,6 +82,25 @@ State is **no longer `db.json`**. It's a SQLite layer under `src/lib/db/` with a
 ### RTK token saver (`open-sse/rtk/`)
 Pre-translate hooks that compress `tool_result` content in-place to cut tokens. **Fail-open**: any error returns null and leaves the body untouched — never throw out of them. Skips `is_error`/`status:"error"` results to preserve traces.
 
+## Fork workflow: syncing upstream (mitaito only)
+
+> This section lives only on the fork's `mitaito` branch. Never add it to `master` or to a `contrib/*` branch meant for upstream. If an upstream merge conflicts in this file, take upstream's changes and keep this section.
+
+Remotes: `upstream` = `decolua/9router` (fetch only), `origin` = `mitaito/9router` (the fork), `personal` = `minhtan143/9router`.
+- `origin/master` mirrors `upstream/master` exactly. Never commit fork changes to it.
+- `origin/mitaito` is the fork's release branch: upstream + mitaito features. Fixes go to it through PRs.
+
+When asked to sync upstream:
+1. `git fetch --all --prune`, then fast-forward the fork's master: `git push origin upstream/master:refs/heads/master` (it must be a fast-forward; stop and ask if it is not).
+2. Branch from the release branch: `git checkout -b feature/merge-oss-upstream-v<version> origin/mitaito` (version from upstream's latest `# vX.Y.Z` CHANGELOG commit).
+3. `git merge --no-ff --no-commit origin/master`. Resolve conflicts by taking upstream's structure and re-applying the mitaito behaviour on top of it. When upstream moves code (e.g. into a new module), port the mitaito change to the new place instead of keeping the old copy. When upstream already took a mitaito contribution, keep whatever mitaito has beyond it.
+4. Also review files both sides changed that git merged on its own (`comm -12` of `git diff --name-only <merge-base> origin/mitaito` and `... origin/master`): a clean text merge can still break behaviour.
+5. Check:
+   - Tests: `verify-no-regression.mjs` does not work outside `/app/`, so compare the set of failing tests on the merge with the sets on `origin/mitaito` and `origin/master` (run each in a detached worktree with `node_modules` symlinked). Only a test that fails on neither is a regression; re-run it alone to rule out flakiness.
+   - `npm run build` passes; `npx eslint` on the conflict files shows no new errors.
+6. Commit `feat(mitaito): merge upstream OSS v<version> into release branch` with a "Conflicts resolved" list in the body. Push to `origin` and open a PR into `mitaito` with sections: What comes in, Conflicts resolved, Security notes, Checks (and what was not checked in a browser).
+7. The PR must be merged with **"Create a merge commit"**. Squash or rebase rewrites the upstream hashes and breaks the next sync.
+
 ## Conventions & gotchas
 
 - Plain JavaScript (ESM), no TypeScript. `@/*` path alias → `src/*` (`jsconfig.json`).
