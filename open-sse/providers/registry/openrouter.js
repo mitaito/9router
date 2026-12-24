@@ -1,3 +1,8 @@
+const OPENROUTER_HEADERS = {
+  "HTTP-Referer": "https://endpoint-proxy.local",
+  "X-Title": "Endpoint Proxy",
+};
+
 export default {
   id: "openrouter",
   priority: 10,
@@ -21,11 +26,34 @@ export default {
     thinkingReplay: { preserveDetails: true },
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     thinkingFormat: "openai",
-    headers: {
-      "HTTP-Referer": "https://endpoint-proxy.local",
-      "X-Title": "Endpoint Proxy",
-    },
+    headers: { ...OPENROUTER_HEADERS },
   },
+  // OpenRouter also serves the Responses API (stateless) and the Anthropic Messages
+  // API, for every model. Each client goes to the endpoint of its own format
+  // untranslated. A transport's headers replace the default ones, so each repeats them.
+  transports: [
+    {
+      format: "openai",
+      baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+      headers: { ...OPENROUTER_HEADERS },
+    },
+    {
+      format: "openai-responses",
+      baseUrl: "https://openrouter.ai/api/v1/responses",
+      headers: { ...OPENROUTER_HEADERS },
+      // Responses takes reasoning:{effort,summary}, not the provider-wide reasoning_effort.
+      thinkingFormat: "openai-responses",
+    },
+    {
+      format: "claude",
+      baseUrl: "https://openrouter.ai/api/v1/messages",
+      headers: { ...OPENROUTER_HEADERS },
+      auth: { combined: true, header: "Authorization", scheme: "bearer", anthropicVersion: true },
+      // OpenRouter maps adaptive thinking + output_config.effort to each model's own
+      // reasoning control, so this shape works for non-Claude models too.
+      thinkingFormat: "claude-adaptive",
+    },
+  ],
   models: [
     { id: "openai/text-embedding-3-large", name: "OpenAI Text Embedding 3 Large", kind: "embedding" },
     { id: "openai/text-embedding-3-small", name: "OpenAI Text Embedding 3 Small", kind: "embedding" },
