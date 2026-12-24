@@ -309,6 +309,7 @@ export function initState(sourceFormat) {
     return {
       ...base,
       seq: 0,
+      nextOutputIndex: 0,
       responseId: `resp_${Date.now()}`,
       created: Math.floor(Date.now() / 1000),
       started: false,
@@ -316,6 +317,7 @@ export function initState(sourceFormat) {
       msgItemAdded: {},
       msgContentAdded: {},
       msgItemDone: {},
+      msgOutputIndexes: {},
       reasoningId: "",
       reasoningIndex: -1,
       reasoningBuf: "",
@@ -334,6 +336,7 @@ export function initState(sourceFormat) {
       responsesUsage: null,
       // finish_reason arrived before usage; response.completed waits for the usage chunk.
       completionPending: false,
+      funcOutputIndexes: {},
       completedSent: false
     };
   }
