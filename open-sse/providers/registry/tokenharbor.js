@@ -32,6 +32,31 @@ export default {
       429: 2,
     },
   },
+  // Token Harbor also serves the Responses and Anthropic Messages APIs, for every
+  // model (its docs run Codex and Claude Code on deepseek-v4.1-flash). Each client
+  // goes to the endpoint of its own format untranslated. Chat and Responses use
+  // the default bearer descriptor.
+  transports: [
+    {
+      format: "openai",
+      baseUrl: "https://tokenharbor.ai/v1/chat/completions",
+    },
+    {
+      format: "claude",
+      baseUrl: "https://tokenharbor.ai/v1/messages",
+      auth: { combined: true, header: "x-api-key", scheme: "raw", anthropicVersion: true },
+      // A model's own thinkingFormat may be Chat-shaped (gpt-*: reasoning_effort),
+      // which a Messages body cannot carry.
+      thinkingFormat: "claude-adaptive",
+    },
+    {
+      format: "openai-responses",
+      baseUrl: "https://tokenharbor.ai/v1/responses",
+      // Responses takes reasoning:{effort,summary}, not the Chat-shaped field a
+      // model's own thinkingFormat would add.
+      thinkingFormat: "openai-responses",
+    },
+  ],
   // Curated seed; the live catalogue is fetched via modelsFetcher and any other
   // id is accepted via passthroughModels. Their catalogue rotates (the :free set
   // in particular), so this stays deliberately small and is only the offline
